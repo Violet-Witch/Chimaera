@@ -34,7 +34,7 @@ import { Character, InlineRecord, applyBottom, applyInline, hasOurMarks, removeA
 import { P_INDEX, hasOldMarks, isKakaoFile, migrate, readProps, setProps } from "./marks";
 import { Picked, checkFolder, folderIn, inheritedFrom, setDeep, uncheckFolder } from "./folders";
 import { BubbleOptions, bubbleProcessor } from "./bubbles";
-import { ChatIndex, Hit } from "./search";
+import { ChatIndex, Hit, tokenRegex, tokens } from "./search";
 import { ChimaeraSearchView, SEARCH_VIEW } from "./searchView";
 
 type LinkMode = "bottom" | "inline";
@@ -59,7 +59,6 @@ interface Settings {
 	linkCheckDeep: string[];
 	linkCheckOff: string[];
 
-	indexEnabled: boolean;
 	indexFolders: string[];
 	indexDeep: string[]; // 안쪽 폴더들에도 인덱스 만들 폴더 (자기 자신은 앞 체크로 따로)
 	indexOff: string[];
@@ -80,6 +79,10 @@ interface Settings {
 	kakaoDelOff: string[];
 
 	bubbleEnabled: boolean; // 말풍선 보기
+	bubbleFolders: string[]; // 말풍선을 보여 줄 폴더 (비면 키메라 카톡 노트 전부)
+	bubbleDeep: string[];
+	bubbleOff: string[];
+	settingsTab: string; // 설정 화면에서 마지막에 본 탭
 	bubbleMyName: string; // 오른쪽에 둘 이름
 	bubbleMineColor: string; // 비면 테마 기본색
 	bubbleOtherColor: string;
@@ -108,7 +111,6 @@ const DEFAULTS: Settings = {
 	linkCheckDeep: [],
 	linkCheckOff: [],
 
-	indexEnabled: true,
 	indexFolders: [],
 	indexDeep: [],
 	indexOff: [],
@@ -129,6 +131,10 @@ const DEFAULTS: Settings = {
 	kakaoDelOff: [],
 
 	bubbleEnabled: true,
+	bubbleFolders: [],
+	bubbleDeep: [],
+	bubbleOff: [],
+	settingsTab: "link",
 	bubbleMyName: "",
 	bubbleMineColor: "",
 	bubbleOtherColor: "",
@@ -257,6 +263,7 @@ export default class Chimaera extends Plugin {
 		}
 		delete saved.linkTargetFolder;
 		delete saved.bubbleNotNames; // 1.4.0 개발 중에만 있던 설정 (이름이 아닌 말 → 이름 목록으로 바뀜)
+		delete saved.indexEnabled; // 2.1.0에서 인덱스 '사용' 토글이 없어짐 (늘 켜짐)
 		this.settings = Object.assign({}, DEFAULTS, saved);
 
 		this.settingTab = new ChimaeraSettingTab(this.app, this);
@@ -272,7 +279,7 @@ export default class Chimaera extends Plugin {
 		// 폴더 우클릭 메뉴
 		this.registerEvent(
 			this.app.workspace.on("file-menu", (menu: Menu, file: TAbstractFile) => {
-				if (!(file instanceof TFolder) || !this.settings.indexEnabled) return;
+				if (!(file instanceof TFolder)) return;
 				menu.addItem((item) =>
 					item.setTitle("이 폴더에 인덱스 만들기").setIcon("list").onClick(() => this.runIndex([file.path]))
 				);
@@ -315,6 +322,9 @@ export default class Chimaera extends Plugin {
 					s.searchFolders = s.searchFolders.map(move);
 					s.searchDeep = s.searchDeep.map(move);
 					s.searchOff = s.searchOff.map(move);
+					s.bubbleFolders = s.bubbleFolders.map(move);
+					s.bubbleDeep = s.bubbleDeep.map(move);
+					s.bubbleOff = s.bubbleOff.map(move);
 					s.kakaoOutputFolder = move(s.kakaoOutputFolder);
 					for (const r of s.linkRenames) r.path = move(r.path);
 					for (const k of Object.keys(log)) {
@@ -377,7 +387,22 @@ export default class Chimaera extends Plugin {
 	bubbleOptions(): BubbleOptions | null {
 		const s = this.settings;
 		if (!s.bubbleEnabled) return null;
-		return { myName: s.bubbleMyName, mineColor: s.bubbleMineColor, otherColor: s.bubbleOtherColor, known: this.chatIndex.known, names: new Set(s.chatNames) };
+		return {
+			myName: s.bubbleMyName,
+			mineColor: s.bubbleMineColor,
+			otherColor: s.bubbleOtherColor,
+			known: this.chatIndex.known,
+			names: new Set(s.chatNames),
+			inScope: (path) => this.inBubbleScope(path),
+		};
+	}
+
+	/** 말풍선을 보여 줄 폴더 안인지 (아무 폴더도 안 고르면 키메라 카톡 노트 전부) */
+	inBubbleScope(path: string): boolean {
+		const s = this.settings;
+		if (!s.bubbleFolders.length && !s.bubbleDeep.length) return true;
+		const i = path.lastIndexOf("/");
+		return folderIn(i === -1 ? "/" : path.slice(0, i), s.bubbleFolders, s.bubbleDeep, s.bubbleOff);
 	}
 
 	/** 읽기 모드 화면을 새로 그림 (말풍선 설정이 바뀌었을 때) */
@@ -405,7 +430,7 @@ export default class Chimaera extends Plugin {
 		const leaf = view.leaf;
 		if (this.readingDone.get(leaf) === f.path) return;
 		this.readingDone.set(leaf, f.path);
-		if (!this.isKakaoNote(f) || view.getMode() === "preview") return;
+		if (!this.isKakaoNote(f) || !this.inBubbleScope(f.path) || view.getMode() === "preview") return;
 		const st = leaf.getViewState();
 		leaf.setViewState({ ...st, state: { ...st.state, mode: "preview" } });
 	}
@@ -422,7 +447,7 @@ export default class Chimaera extends Plugin {
 	}
 
 	/** 검색 결과 줄로 데려가기. 이미 열린 탭이 있으면 그 탭, 없으면 가운데 최근 탭 */
-	async jumpTo(hit: Hit, needle: string) {
+	async jumpTo(hit: Hit, query: string) {
 		const ws = this.app.workspace;
 		const file = this.app.vault.getAbstractFileByPath(hit.path);
 		if (!(file instanceof TFile)) return;
@@ -431,7 +456,7 @@ export default class Chimaera extends Plugin {
 		if (!leaf) {
 			const recent = ws.getMostRecentLeaf(ws.rootSplit);
 			leaf = recent && !recent.getViewState().pinned ? recent : ws.getLeaf("tab");
-			const reading = this.settings.bubbleOpenReading && this.isKakaoNote(file);
+			const reading = this.settings.bubbleOpenReading && this.isKakaoNote(file) && this.inBubbleScope(file.path);
 			if (reading) this.readingDone.set(leaf, file.path);
 			await leaf.openFile(file, { active: true, state: reading ? { mode: "preview" } : undefined });
 		}
@@ -443,27 +468,33 @@ export default class Chimaera extends Plugin {
 		if (view.getMode() === "source") {
 			const ed = view.editor;
 			const text = ed.getLine(line) ?? "";
-			const col = needle ? text.toLowerCase().indexOf(needle.toLowerCase()) : -1;
-			const from = { line, ch: col >= 0 ? col : 0 };
-			const to = { line, ch: col >= 0 ? col + needle.length : text.length };
+			// 찾은 낱말 하나를 선택 (띄어쓰기 무시). 이스케이프 등으로 못 찾으면 줄 전체
+			const re = tokenRegex(tokens(query));
+			const m = re ? re.exec(text) : null;
+			const from = { line, ch: m ? m.index : 0 };
+			const to = { line, ch: m ? m.index + m[0].length : text.length };
 			ed.setSelection(from, to);
 			ed.scrollIntoView({ from, to }, true);
 			return;
 		}
-		// 읽기 모드: 그 줄로 스크롤하고 그 줄(말풍선)을 잠깐 칠함
+		// 읽기 모드: 찾은 줄로 스크롤하고, 그 메시지의 말풍선 조각을 모두 잠깐 칠함
 		view.setEphemeralState({ line });
 		const flash = (tries: number) => {
-			const el = view.previewMode.containerEl.querySelector(`[data-line="${line}"]`) as HTMLElement | null;
+			const root = view.previewMode.containerEl;
+			const el = root.querySelector(`[data-line="${line}"]`) as HTMLElement | null;
 			if (!el) {
 				if (tries > 0) window.setTimeout(() => flash(tries - 1), 120);
 				return;
 			}
-			const target = (el.closest(".chimaera-bubble") as HTMLElement | null) ?? el;
-			target.scrollIntoView({ block: "center" });
-			target.removeClass("chimaera-flash");
-			void target.offsetWidth;
-			target.addClass("chimaera-flash");
-			window.setTimeout(() => target.removeClass("chimaera-flash"), 1600);
+			el.scrollIntoView({ block: "center" });
+			const pieces = Array.from(root.querySelectorAll(`.chimaera-bubble[data-msg="${hit.start}"]`)) as HTMLElement[];
+			const targets = pieces.length ? pieces : [(el.closest(".chimaera-bubble") as HTMLElement | null) ?? el];
+			for (const t of targets) {
+				t.removeClass("chimaera-flash");
+				void t.offsetWidth;
+				t.addClass("chimaera-flash");
+				window.setTimeout(() => t.removeClass("chimaera-flash"), 1600);
+			}
 		};
 		window.setTimeout(() => flash(10), 60);
 	}
@@ -1062,16 +1093,12 @@ class ChimaeraModal extends Modal {
 			new Setting(contentEl)
 				.setName("백링크")
 				.setDesc(`링크를 달 글 폴더 ${pl.effectiveFolders(s.linkTargetFolders, s.linkTargetDeep, s.linkTargetOff).size}개`)
-				.addButton((b) => b.setButtonText("걸기").setCta().onClick(run(() => pl.runLinks())))
-				.addButton((b) => b.setButtonText("지우기").setWarning().onClick(run(() => pl.removeLinks())));
+				.addButton((b) => b.setButtonText("걸기").setCta().onClick(run(() => pl.runLinks())));
 		}
-		if (s.indexEnabled) {
-			new Setting(contentEl)
-				.setName("인덱스")
-				.setDesc(`대상 폴더 ${pl.indexTargets().length}개`)
-				.addButton((b) => b.setButtonText("만들기").setCta().onClick(run(() => pl.runIndex())))
-				.addButton((b) => b.setButtonText("지우기").setWarning().onClick(run(() => pl.removeIndex())));
-		}
+		new Setting(contentEl)
+			.setName("인덱스")
+			.setDesc(`대상 폴더 ${pl.indexTargets().length}개`)
+			.addButton((b) => b.setButtonText("만들기").setCta().onClick(run(() => pl.runIndex())));
 		if (s.kakaoEnabled) {
 			new Setting(contentEl)
 				.setName("카톡")
@@ -1354,8 +1381,10 @@ class ChimaeraSettingTab extends PluginSettingTab {
 	private expandedKakao = new Set<string>();
 	private expandedCheck = new Set<string>();
 	private expandedKakaoDel = new Set<string>();
+	private expandedBubble = new Set<string>();
 	private noteQuery = "";
 	private nameQuery = "";
+	private openTrees = new Set<string>(); // 펼쳐 둔 폴더 트리
 
 	constructor(app: App, private plugin: Chimaera) {
 		super(app, plugin);
@@ -1374,10 +1403,10 @@ class ChimaeraSettingTab extends PluginSettingTab {
 	private refreshTimer = 0;
 
 	/** 제목으로는 안 찾을 노트 목록 (검색 + 체크) */
-	private noteChecklist() {
+	private noteChecklist(parent: HTMLElement) {
 		const pl = this.plugin;
 		const s = pl.settings;
-		const wrap = this.containerEl.createDiv({ cls: "chimaera-tree" });
+		const wrap = parent.createDiv({ cls: "chimaera-tree" });
 		const files = pl.characterFiles();
 		if (files.length === 0) {
 			wrap.createDiv({ cls: "chimaera-empty", text: "링크할 노트 폴더를 먼저 골라 주십시오." });
@@ -1416,10 +1445,10 @@ class ChimaeraSettingTab extends PluginSettingTab {
 	}
 
 	/** 말풍선·검색의 이름 목록 (검색 + 체크). 후보는 카톡 노트에 나온 "…: " */
-	private nameChecklist() {
+	private nameChecklist(parent: HTMLElement) {
 		const pl = this.plugin;
 		const s = pl.settings;
-		const wrap = this.containerEl.createDiv({ cls: "chimaera-tree" });
+		const wrap = parent.createDiv({ cls: "chimaera-tree" });
 		const search = wrap.createEl("input", { type: "search", cls: "chimaera-search", attr: { placeholder: "이름 찾기" } });
 		search.value = this.nameQuery;
 		const list = wrap.createDiv({ cls: "chimaera-tree-list" });
@@ -1468,6 +1497,44 @@ class ChimaeraSettingTab extends PluginSettingTab {
 		if (pl.chatIndex.candidates.length === 0) pl.chatIndex.load().then(() => { if (pl.chatIndex.candidates.length) render(); });
 	}
 
+	/** 접어 둔 폴더 트리: 평소엔 "폴더 n개 고름 ▸" 한 줄, 누르면 펼침. 펼친 상태는 설정 화면을 다시 그려도 유지 */
+	private tree(parent: HTMLElement, key: string, expanded: Set<string>, opt: TreeOptions) {
+		const box = parent.createDiv({ cls: "chimaera-fold" });
+		const head = box.createDiv({ cls: "chimaera-fold-head" });
+		const body = box.createDiv({ cls: "chimaera-fold-body" });
+		const summary = () => {
+			if (opt.single !== undefined) return opt.selected[0] ? opt.selected[0] : opt.single;
+			const n = new Set([...opt.selected, ...opt.deep]).size;
+			return n ? `폴더 ${n}개 고름` : "고른 폴더 없음";
+		};
+		const paint = () => head.setText(`${this.openTrees.has(key) ? "▾" : "▸"} ${summary()}`);
+		let built = false;
+		const show = () => {
+			const open = this.openTrees.has(key);
+			body.toggle(open);
+			if (open && !built) {
+				built = true;
+				new FolderTree(this.app, body, expanded, {
+					...opt,
+					onChange: async (sel, deep, off) => {
+						opt.selected = sel;
+						opt.deep = deep;
+						opt.off = off;
+						await opt.onChange(sel, deep, off);
+						paint();
+					},
+				});
+			}
+			paint();
+		};
+		head.onclick = () => {
+			if (this.openTrees.has(key)) this.openTrees.delete(key);
+			else this.openTrees.add(key);
+			show();
+		};
+		show();
+	}
+
 	display(): void {
 		const { containerEl } = this;
 		const pl = this.plugin;
@@ -1476,48 +1543,79 @@ class ChimaeraSettingTab extends PluginSettingTab {
 		containerEl.empty();
 		containerEl.addClass("chimaera-settings");
 
-		containerEl.createEl("p", {
-			text: "왼쪽 리본의 키메라 아이콘을 누르면 실행 창이 열립니다. 각 항목의 실행 버튼으로도 바로 실행할 수 있습니다.",
-			cls: "setting-item-description",
-		});
+		// ── 탭
+		const tabs: [string, string][] = [
+			["link", "백링크"],
+			["index", "인덱스"],
+			["kakao", "카톡"],
+			["bubble", "말풍선·검색"],
+			["delete", "삭제"],
+		];
+		if (!tabs.some(([id]) => id === s.settingsTab)) s.settingsTab = "link";
+		const bar = containerEl.createDiv({ cls: "chimaera-tabs" });
+		for (const [id, label] of tabs) {
+			const b = bar.createEl("button", { cls: "chimaera-tab", text: label });
+			if (id === s.settingsTab) b.addClass("is-active");
+			b.onclick = async () => {
+				if (s.settingsTab === id) return;
+				s.settingsTab = id;
+				await save();
+				this.display();
+				containerEl.scrollTop = 0;
+			};
+		}
+		const el = containerEl.createDiv({ cls: "chimaera-tab-body" });
 
-		// ── 백링크
-		new Setting(containerEl).setName("백링크").setHeading();
-		new Setting(containerEl)
+		if (s.settingsTab === "link") this.linkTab(el, save);
+		else if (s.settingsTab === "index") this.indexTab(el, save);
+		else if (s.settingsTab === "kakao") this.kakaoTab(el, save);
+		else if (s.settingsTab === "bubble") this.bubbleTab(el, save);
+		else this.deleteTab(el, save);
+	}
+
+	private linkTab(el: HTMLElement, save: () => Promise<void>) {
+		const pl = this.plugin;
+		const s = pl.settings;
+		new Setting(el)
+			.setName("백링크")
+			.setHeading()
+			.addButton((b) => b.setButtonText("백링크 걸기").setCta().onClick(() => pl.runLinks()));
+		new Setting(el)
 			.setName("사용")
+			.setDesc("끄면 리본 실행 창에서 백링크 줄이 빠집니다.")
 			.addToggle((t) => t.setValue(s.linkEnabled).onChange(async (v) => { s.linkEnabled = v; await save(); }));
 
-		new Setting(containerEl)
+		new Setting(el)
 			.setName("링크할 노트 폴더")
-			.setDesc("이 폴더 안 노트의 제목과 별명을 글에서 찾아 링크를 겁니다. 여러 개 고를 수 있습니다. '하위까지'를 켜면 안쪽 폴더의 노트도 모두 포함합니다.");
-		new FolderTree(this.app, containerEl, this.expandedLink, {
+			.setDesc("이 폴더 안 노트의 제목과 별명을 글에서 찾아 링크를 겁니다. '하위까지'를 켜면 안쪽 폴더의 노트도 모두 포함합니다.");
+		this.tree(el, "linkSource", this.expandedLink, {
 			selected: s.linkSourceFolders,
 			deep: s.linkSourceDeep,
 			off: s.linkSourceOff,
 			onChange: async (sel, deep, off) => { s.linkSourceFolders = sel; s.linkSourceDeep = deep; s.linkSourceOff = off; await save(); this.refreshSoon(); },
 		});
 
-		new Setting(containerEl)
+		new Setting(el)
 			.setName("링크를 달 글 폴더")
-			.setDesc("링크를 달아 줄 글들이 있는 폴더입니다. 여러 개 고를 수 있습니다. '하위까지'를 켜면 안쪽 폴더의 글도 모두 포함합니다.");
-		new FolderTree(this.app, containerEl, this.expandedTarget, {
+			.setDesc("링크를 달아 줄 글들이 있는 폴더입니다. '하위까지'를 켜면 안쪽 폴더의 글도 모두 포함합니다.");
+		this.tree(el, "linkTarget", this.expandedTarget, {
 			selected: s.linkTargetFolders,
 			deep: s.linkTargetDeep,
 			off: s.linkTargetOff,
-			onChange: async (sel, deep, off) => { s.linkTargetFolders = sel; s.linkTargetDeep = deep; s.linkTargetOff = off; await save(); this.refreshSoon(); },
+			onChange: async (sel, deep, off) => { s.linkTargetFolders = sel; s.linkTargetDeep = deep; s.linkTargetOff = off; await save(); },
 		});
 
-		new Setting(containerEl)
+		new Setting(el)
 			.setName("별명 속성 이름")
 			.setDesc("노트에서 별명을 읽을 속성입니다. 보통은 aliases 그대로 두시면 됩니다.")
 			.addText((t) => t.setValue(s.linkAliasProperty).onChange(async (v) => { s.linkAliasProperty = v; await save(); }));
 
-		new Setting(containerEl)
+		new Setting(el)
 			.setName("제목으로 찾지 않을 노트")
 			.setDesc("제목이 흔해서 아무 데나 걸리는 노트를 체크하면, 그 노트는 별명으로만 찾습니다.");
-		this.noteChecklist();
+		this.noteChecklist(el);
 
-		new Setting(containerEl)
+		new Setting(el)
 			.setName("링크 방식")
 			.setDesc("맨 아래 줄: 글 맨 아래에 링크를 한 줄로 모읍니다. 제자리: 글 안에서 처음 나온 이름에 바로 링크를 겁니다.")
 			.addDropdown((d) => d
@@ -1526,47 +1624,50 @@ class ChimaeraSettingTab extends PluginSettingTab {
 				.setValue(s.linkMode)
 				.onChange(async (v) => { s.linkMode = v as LinkMode; await save(); }));
 
-		new Setting(containerEl)
-			.setName("지금 실행")
-			.setDesc("지우기는 키메라가 건 링크만 지웁니다.")
-			.addButton((b) => b.setButtonText("백링크 걸기").setCta().onClick(() => pl.runLinks()))
-			.addButton((b) => b.setButtonText("지우기").setWarning().onClick(() => pl.removeLinks()));
-
-		new Setting(containerEl)
+		new Setting(el)
 			.setName("링크 없는 글 찾기")
-			.setDesc("고른 폴더에서 위키링크가 하나도 없는 글을 찾아 목록으로 보여 줍니다. 목록에서 이름을 누르면 그 글이 열립니다.");
-		new FolderTree(this.app, containerEl, this.expandedCheck, {
+			.setDesc("고른 폴더에서 위키링크가 하나도 없는 글을 찾아 목록으로 보여 줍니다. 목록에서 이름을 누르면 그 글이 열립니다.")
+			.addButton((b) => b.setButtonText("찾기").setCta().onClick(() => pl.showUnlinked()));
+		this.tree(el, "linkCheck", this.expandedCheck, {
 			selected: s.linkCheckFolders,
 			deep: s.linkCheckDeep,
 			off: s.linkCheckOff,
 			onChange: async (sel, deep, off) => { s.linkCheckFolders = sel; s.linkCheckDeep = deep; s.linkCheckOff = off; await save(); },
 		});
-		new Setting(containerEl).addButton((b) => b.setButtonText("찾기").setCta().onClick(() => pl.showUnlinked()));
+	}
 
-		// ── 인덱스
-		new Setting(containerEl).setName("인덱스").setHeading();
-		new Setting(containerEl)
-			.setName("사용")
-			.addToggle((t) => t.setValue(s.indexEnabled).onChange(async (v) => { s.indexEnabled = v; await save(); }));
-		new Setting(containerEl)
+	private indexTab(el: HTMLElement, save: () => Promise<void>) {
+		const pl = this.plugin;
+		const s = pl.settings;
+		new Setting(el)
+			.setName("인덱스")
+			.setHeading()
+			.addButton((b) => b.setButtonText("인덱스 만들기").setCta().onClick(() => pl.runIndex()));
+		new Setting(el)
 			.setName("인덱스를 만들 폴더")
 			.setDesc("체크한 폴더에 폴더이름.md 인덱스를 만듭니다. '하위까지'를 켜면 안쪽 폴더 전부에도 만들고, 나중에 생기는 폴더도 포함합니다. 파일 목록에서 폴더를 우클릭해도 만들 수 있습니다.");
-		new FolderTree(this.app, containerEl, this.expandedIndex, {
+		this.tree(el, "index", this.expandedIndex, {
 			selected: s.indexFolders,
 			deep: s.indexDeep,
 			off: s.indexOff,
 			onChange: async (sel, deep, off) => { s.indexFolders = sel; s.indexDeep = deep; s.indexOff = off; await save(); },
 		});
-		new Setting(containerEl)
-			.setName("지금 실행")
-			.setDesc("지우기는 키메라가 만든 인덱스만 휴지통으로 보냅니다.")
-			.addButton((b) => b.setButtonText("인덱스 만들기").setCta().onClick(() => pl.runIndex()))
-			.addButton((b) => b.setButtonText("지우기").setWarning().onClick(() => pl.removeIndex()));
+	}
 
-		// ── 카톡
-		new Setting(containerEl).setName("카톡").setHeading();
-		new Setting(containerEl)
+	private kakaoTab(el: HTMLElement, save: () => Promise<void>) {
+		const pl = this.plugin;
+		const s = pl.settings;
+		new Setting(el)
+			.setName("카톡")
+			.setHeading()
+			.addButton((b) => b.setButtonText("카톡 가져오기").setCta().onClick(() => {
+				// 설정창이 남아 있으면 저장이 시작됐는지 안 보임
+				pl.closeSettings();
+				pl.pickKakaoFile();
+			}));
+		new Setting(el)
 			.setName("사용")
+			.setDesc("끄면 리본 실행 창에서 카톡 줄이 빠집니다.")
 			.addToggle((t) => t.setValue(s.kakaoEnabled).onChange(async (v) => { s.kakaoEnabled = v; await save(); }));
 
 		const preview = () => {
@@ -1583,10 +1684,10 @@ class ChimaeraSettingTab extends PluginSettingTab {
 			previewEl.setText(bad.length ? nameWarning(bad) : preview());
 		};
 
-		new Setting(containerEl)
+		new Setting(el)
 			.setName("카톡 폴더를 만들 곳")
 			.setDesc("카톡 폴더를 넣을 곳입니다. 이미 있는 폴더 중에서 하나를 고릅니다.");
-		new FolderTree(this.app, containerEl, this.expandedKakao, {
+		this.tree(el, "kakaoOut", this.expandedKakao, {
 			selected: s.kakaoOutputFolder ? [s.kakaoOutputFolder] : [],
 			deep: [],
 			off: [],
@@ -1594,14 +1695,14 @@ class ChimaeraSettingTab extends PluginSettingTab {
 			onChange: async (sel) => { s.kakaoOutputFolder = sel[0] ?? ""; await save(); updatePreview(); },
 		});
 
-		new Setting(containerEl)
+		new Setting(el)
 			.setName("카톡 폴더 이름")
 			.setDesc("위에서 고른 곳 안에 이 이름으로 폴더를 새로 만들어 저장합니다. 이미 있으면 그 폴더에 이어서 저장합니다. 비우면 고른 곳에 바로 저장합니다.")
 			.addText((t) => t.setPlaceholder("예: 케르베로스 카톡").setValue(s.kakaoFolderName).onChange(async (v) => { s.kakaoFolderName = v; await save(); updatePreview(); }));
-		previewEl = containerEl.createEl("p", { cls: "setting-item-description chimaera-preview" });
+		previewEl = el.createEl("p", { cls: "setting-item-description chimaera-preview" });
 		updatePreview();
 
-		new Setting(containerEl)
+		new Setting(el)
 			.setName("저장 단위")
 			.addDropdown((d) => d
 				.addOption("day", "일별")
@@ -1609,33 +1710,33 @@ class ChimaeraSettingTab extends PluginSettingTab {
 				.addOption("year", "년별")
 				.setValue(s.kakaoUnit)
 				.onChange(async (v) => { s.kakaoUnit = v as KakaoUnit; await save(); updatePreview(); }));
-		new Setting(containerEl)
+		new Setting(el)
 			.setName("년·월 폴더로 나누기")
 			.setDesc("일별이면 년 폴더 안에 월 폴더를, 월별이면 년 폴더를 만들어 넣습니다. 끄면 한 폴더에 모두 저장합니다. 년별은 폴더 없이 저장합니다.")
 			.addToggle((t) => t.setValue(s.kakaoDateFolders).onChange(async (v) => { s.kakaoDateFolders = v; await save(); updatePreview(); }));
 
 		const dateSetting = (name: string, desc: string, get: () => string, set: (v: string) => void) => {
-			new Setting(containerEl).setName(name).setDesc(desc).addText((t) => {
+			new Setting(el).setName(name).setDesc(desc).addText((t) => {
 				t.inputEl.type = "date";
 				t.setValue(get()).onChange(async (v) => { set(v); await save(); });
-			}).addExtraButton((b) => b.setIcon("x").setTooltip("비우기").onClick(async () => { set(""); await save(); this.display(); }));
+			}).addExtraButton((b) => b.setIcon("x").setTooltip("비우기").onClick(async () => { set(""); await save(); this.refreshSoon(); }));
 		};
 		dateSetting("시작 날짜", "이 날짜부터의 대화만 저장합니다. 비우면 처음부터 저장합니다.", () => s.kakaoFrom, (v) => (s.kakaoFrom = v));
 		dateSetting("끝 날짜", "이 날짜까지의 대화만 저장합니다. 비우면 끝까지 저장합니다.", () => s.kakaoTo, (v) => (s.kakaoTo = v));
 
-		new Setting(containerEl)
+		new Setting(el)
 			.setName("이름 표시")
-			.setDesc("끄면 '이름: ' 없이 말한 내용만 남깁니다.")
+			.setDesc("끄면 '이름: ' 없이 말한 내용만 남깁니다. 끄고 저장한 날은 말풍선으로 보이지 않습니다.")
 			.addToggle((t) => t.setValue(s.kakaoShowNames).onChange(async (v) => { s.kakaoShowNames = v; await save(); }));
-		new Setting(containerEl)
+		new Setting(el)
 			.setName("이름 바꾸기")
 			.setDesc("한 줄에 하나씩 원래이름=바꿀이름 으로 적습니다. (예: 케르베로스=멍멍이)")
 			.addTextArea((t) => t.setValue(s.kakaoNameMap).onChange(async (v) => { s.kakaoNameMap = v; await save(); }));
-		new Setting(containerEl)
+		new Setting(el)
 			.setName("저장할 사람")
 			.setDesc("이 사람의 말만 저장하려면 카톡에 찍힌 이름 그대로 한 줄에 하나씩 적습니다. 비우면 모두 저장합니다.")
 			.addTextArea((t) => t.setValue(s.kakaoSpeakers).onChange(async (v) => { s.kakaoSpeakers = v; await save(); }));
-		new Setting(containerEl)
+		new Setting(el)
 			.setName("이미 저장된 날짜")
 			.setDesc("건너뛰기: 이미 저장된 날은 그대로 두고, 그 뒤에 새로 생긴 대화만 이어 붙입니다. 덮어쓰기: 새 내용으로 바꿉니다. 덮어쓰면 그 파일에 걸어 둔 링크도 사라집니다.")
 			.addDropdown((d) => d
@@ -1643,69 +1744,87 @@ class ChimaeraSettingTab extends PluginSettingTab {
 				.addOption("overwrite", "덮어쓰기")
 				.setValue(s.kakaoConflict)
 				.onChange(async (v) => { s.kakaoConflict = v as Conflict; await save(); }));
-		new Setting(containerEl)
-			.setName("지금 실행")
-			.setDesc("카톡에서 내보낸 txt 파일을 골라 위 설정대로 저장합니다.")
-			.addButton((b) => b.setButtonText("카톡 가져오기").setCta().onClick(() => {
-				// 설정창이 남아 있으면 저장이 시작됐는지 안 보임
-				pl.closeSettings();
-				pl.pickKakaoFile();
-			}));
+	}
 
-		new Setting(containerEl)
-			.setName("키메라가 만든 카톡 지우기")
-			.setDesc("고른 폴더에서 키메라가 저장한 카톡 파일을 모두 휴지통으로 보냅니다. 위키링크를 걸어 둔 파일도 지워집니다. 손으로 만든 글은 건드리지 않습니다.");
-		new FolderTree(this.app, containerEl, this.expandedKakaoDel, {
-			selected: s.kakaoDelFolders,
-			deep: s.kakaoDelDeep,
-			off: s.kakaoDelOff,
-			onChange: async (sel, deep, off) => { s.kakaoDelFolders = sel; s.kakaoDelDeep = deep; s.kakaoDelOff = off; await save(); },
-		});
-		new Setting(containerEl).addButton((b) => b.setButtonText("지우기").setWarning().onClick(() => pl.pickDeleteKakao()));
-
-		// ── 말풍선 보기
-		new Setting(containerEl).setName("말풍선 보기").setHeading();
+	private bubbleTab(el: HTMLElement, save: () => Promise<void>) {
+		const pl = this.plugin;
+		const s = pl.settings;
 		const redraw = async () => { await save(); pl.rerenderPreviews(); };
-		new Setting(containerEl)
+		new Setting(el).setName("말풍선 보기").setHeading();
+		new Setting(el)
 			.setName("사용")
-			.setDesc("읽기 모드에서 키메라가 저장한 카톡 노트를 채팅창처럼 보여 줍니다. 파일 내용은 바꾸지 않습니다. 쓰기 모드에서는 원래 글자 그대로 보입니다.")
+			.setDesc("읽기 모드에서 키메라가 저장한 카톡 노트를 채팅창처럼 보여 줍니다. 파일 내용은 바꾸지 않습니다. 쓰기 모드와 키메라가 쓰지 않은 글은 그대로입니다.")
 			.addToggle((t) => t.setValue(s.bubbleEnabled).onChange(async (v) => { s.bubbleEnabled = v; await redraw(); }));
-		new Setting(containerEl)
+		new Setting(el)
+			.setName("말풍선을 보여 줄 폴더")
+			.setDesc("체크한 폴더의 카톡 노트만 말풍선으로 보여 줍니다. 아무 폴더도 고르지 않으면 키메라 카톡 노트 전부에 보여 줍니다.");
+		this.tree(el, "bubble", this.expandedBubble, {
+			selected: s.bubbleFolders,
+			deep: s.bubbleDeep,
+			off: s.bubbleOff,
+			onChange: async (sel, deep, off) => { s.bubbleFolders = sel; s.bubbleDeep = deep; s.bubbleOff = off; await redraw(); },
+		});
+		new Setting(el)
 			.setName("이름")
 			.setDesc("체크한 말만 말풍선·검색에서 화자로 봅니다. 카톡을 가져오면 그 대화의 이름이 자동으로 체크됩니다. 아무것도 체크하지 않으면 키메라가 알아서 판단합니다. 목록은 카톡 노트에서 줄 맨 앞에 '…: '로 나온 말입니다(많이 나온 순).");
-		this.nameChecklist();
-		const nameSetting = new Setting(containerEl)
+		this.nameChecklist(el);
+		new Setting(el)
 			.setName("내 이름")
-			.setDesc("이 이름의 말은 오른쪽에, 나머지는 왼쪽에 놓습니다. 카톡 노트에 나온 이름 중에서 고릅니다.");
-		nameSetting.addDropdown((d) => {
-			const names = pl.chatIndex.speakers;
-			d.addOption("", "(고르지 않음)");
-			for (const n of names) d.addOption(n, n);
-			if (s.bubbleMyName && !names.includes(s.bubbleMyName)) d.addOption(s.bubbleMyName, s.bubbleMyName);
-			d.setValue(s.bubbleMyName).onChange(async (v) => { s.bubbleMyName = v; await redraw(); });
-			if (names.length === 0) pl.chatIndex.load().then(() => { if (pl.chatIndex.speakers.length) this.refresh(); });
-		});
+			.setDesc("이 이름의 말은 오른쪽에, 나머지는 왼쪽에 놓습니다.")
+			.addDropdown((d) => {
+				const names = pl.chatIndex.speakers;
+				d.addOption("", "(고르지 않음)");
+				for (const n of names) d.addOption(n, n);
+				if (s.bubbleMyName && !names.includes(s.bubbleMyName)) d.addOption(s.bubbleMyName, s.bubbleMyName);
+				d.setValue(s.bubbleMyName).onChange(async (v) => { s.bubbleMyName = v; await redraw(); });
+				if (names.length === 0) pl.chatIndex.load().then(() => { if (pl.chatIndex.speakers.length) this.refresh(); });
+			});
 		const colorSetting = (name: string, cssVar: string, get: () => string, set: (v: string) => void) => {
-			const st = new Setting(containerEl).setName(name).setDesc(get() ? "직접 고른 색" : "테마 기본색");
+			const st = new Setting(el).setName(name).setDesc(get() ? "직접 고른 색" : "테마 기본색");
 			st.addColorPicker((c) => c.setValue(get() || themeHex(cssVar)).onChange(async (v) => { set(v); st.setDesc("직접 고른 색"); await redraw(); }));
 			st.addExtraButton((b) => b.setIcon("rotate-ccw").setTooltip("테마 기본색으로").onClick(async () => { set(""); await redraw(); this.refreshSoon(); }));
 		};
 		colorSetting("내 말풍선 색", "--interactive-accent", () => s.bubbleMineColor, (v) => (s.bubbleMineColor = v));
 		colorSetting("상대 말풍선 색", "--background-secondary-alt", () => s.bubbleOtherColor, (v) => (s.bubbleOtherColor = v));
-		new Setting(containerEl)
+		new Setting(el)
 			.setName("카톡 노트는 읽기 모드로 열기")
-			.setDesc("카톡 노트를 열면 바로 말풍선으로 보이게 읽기 모드로 엽니다. 고치려면 Ctrl+E로 쓰기 모드로 바꾸면 됩니다.")
+			.setDesc("말풍선을 보여 줄 카톡 노트를 열면 바로 읽기 모드로 엽니다. 고치려면 Ctrl+E로 쓰기 모드로 바꾸면 됩니다.")
 			.addToggle((t) => t.setValue(s.bubbleOpenReading).onChange(async (v) => { s.bubbleOpenReading = v; await save(); }));
 
-		// ── 검색
-		new Setting(containerEl).setName("검색").setHeading();
-		new Setting(containerEl)
-			.setName("키메라 검색")
-			.setDesc("오른쪽 사이드바에 검색 창을 엽니다. 폴더·화자·기간으로 좁혀 줄 단위로 찾고, 최근 것부터 보여 줍니다.")
+		new Setting(el)
+			.setName("검색")
+			.setHeading()
 			.addButton((b) => b.setButtonText("검색 창 열기").setCta().onClick(() => { pl.closeSettings(); pl.openSearch(); }));
+		el.createEl("p", {
+			cls: "setting-item-description",
+			text: "오른쪽 사이드바에 검색 창을 엽니다. 띄어 쓴 낱말이 모두 들어간 말풍선(키메라가 쓰지 않은 글은 줄)을 찾고, 낱말마다 띄어쓰기는 무시합니다. 폴더·화자·기간으로 좁힐 수 있고, 최근 것부터 보여 줍니다.",
+		});
+	}
 
-		// ── 업데이트
-		new Setting(containerEl)
+	private deleteTab(el: HTMLElement, save: () => Promise<void>) {
+		const pl = this.plugin;
+		const s = pl.settings;
+		new Setting(el).setName("삭제").setHeading();
+		new Setting(el)
+			.setName("백링크 지우기")
+			.setDesc("'링크를 달 글 폴더'에서 키메라가 건 링크만 지웁니다. 손으로 건 링크는 그대로 둡니다.")
+			.addButton((b) => b.setButtonText("지우기").setWarning().onClick(() => pl.removeLinks()));
+		new Setting(el)
+			.setName("인덱스 지우기")
+			.setDesc("'인덱스를 만들 폴더'에서 키메라가 만든 인덱스만 휴지통으로 보냅니다.")
+			.addButton((b) => b.setButtonText("지우기").setWarning().onClick(() => pl.removeIndex()));
+		new Setting(el)
+			.setName("키메라가 만든 카톡 지우기")
+			.setDesc("고른 폴더에서 키메라가 저장한 카톡 파일을 모두 휴지통으로 보냅니다. 위키링크를 걸어 둔 파일도 지워집니다. 손으로 만든 글은 건드리지 않습니다.")
+			.addButton((b) => b.setButtonText("지우기").setWarning().onClick(() => pl.pickDeleteKakao()));
+		this.tree(el, "kakaoDel", this.expandedKakaoDel, {
+			selected: s.kakaoDelFolders,
+			deep: s.kakaoDelDeep,
+			off: s.kakaoDelOff,
+			onChange: async (sel, deep, off) => { s.kakaoDelFolders = sel; s.kakaoDelDeep = deep; s.kakaoDelOff = off; await save(); },
+		});
+
+		new Setting(el)
 			.setName("업데이트")
 			.setDesc("키메라 털갈이 시기(업데이트 이후)에 눌러 주십시오.")
 			.addButton((b) => b.setButtonText("업데이트").onClick(() => pl.runUpdate()));

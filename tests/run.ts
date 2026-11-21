@@ -12,7 +12,7 @@ import { KakaoMessage, buildDayFile, buildPeriodFile, escapeMarkdown, groupByDay
 import { applyBottom } from "../src/links";
 import { migrate, readProps, setProps, splitFrontmatter } from "../src/marks";
 import { parseChat, titleDate, unescapeMd, visible } from "../src/chat";
-import { NO_SPEAKER } from "../src/search";
+import { tokenRegex, tokens } from "../src/search";
 import * as oldKakao from "./v1.0.0/kakao";
 import * as oldLinks from "./v1.0.0/links";
 
@@ -314,25 +314,38 @@ async function plugin() {
 	wr("카톡/2024/2024.01/2024.01.05.md", "---\nchimaera-count: 4\n---\n보라: 딸기 먹자\n달: 싫어\n딸기 말고\n보라: 왜\n");
 	wr("카톡/2024.02.md", '---\nchimaera-days: ["2024.02.01=2"]\n---\n[24.02.01]\n달: 딸기 \\#좋아\n보라: ㅇㅋ\n');
 	wr("카톡/2024/2024.01/2024.01.06.md", "---\nchimaera-count: 1\n---\n보라: 딸기\n");
+	wr("카톡/2024/2024.01/2024.01.07.md", "---\nchimaera-count: 2\n---\n보라: 첫 문단 사과\n\n둘째 문단\n\n셋째 문단 감자\n달: 사과감자\n");
+	wr("카톡/2023.12.01.md", "---\nchimaera-count: 2\n---\n딸기 줄 하나\n딸기 줄 둘\n");
 	wr("메모/24.03.01.md", "딸기 샀다\n");
-	wr("메모/그냥.md", "딸기는 맛있다\n");
+	wr("메모/그냥.md", "딸기는 맛있다\n사과 감자 샐러드\n");
 	{
 		const ix = pl.chatIndex;
-		const run = (speaker: string, extra: any = {}) => ix.search({ text: "딸기", speaker, from: "", to: "", inScope: () => true, ...extra });
-		const all = await run("");
-		check("화자 비우면 화자 있는 줄만", all.every((h: any) => h.speaker !== null) && all.length === 4, JSON.stringify(all.map((h: any) => [h.speaker, h.text])));
-		check("최근 것부터", all[0].date === "2024.02.01" && all[all.length - 1].date === "2024.01.05", all.map((h: any) => h.date).join(","));
-		check("같은 날은 뒤 줄 먼저", all[2].text === "딸기 말고" && all[3].text === "딸기 먹자", all.map((h: any) => h.text).join(","));
-		check("이어지는 줄은 앞 메시지 화자", all.find((h: any) => h.text === "딸기 말고")?.speaker === "달");
+		const run = (text: string, extra: any = {}) => ix.search({ text, speaker: "", others: false, from: "", to: "", inScope: () => true, ...extra });
+		const all = await run("딸기");
+		check("기본은 카톡 노트만 (이름 없는 줄 포함)", all.every((h: any) => !h.path.startsWith("메모/")) && all.length === 6, JSON.stringify(all.map((h: any) => [h.speaker, h.text])));
+		check("최근 것부터", all[0].date === "2024.02.01", all.map((h: any) => h.date).join(","));
+		const dal = all.find((h: any) => h.speaker === "달" && h.date === "2024.01.05");
+		check("카톡은 말풍선 단위 (여러 줄 메시지가 결과 하나)", dal?.text === "싫어\n딸기 말고" && dal?.start === 4, JSON.stringify(dal));
+		check("데려갈 줄은 찾은 말이 있는 줄", dal?.line === 5, String(dal?.line));
 		check("이스케이프 풀린 글자로 보임", all[0].text === "딸기 #좋아", all[0].text);
-		check("화자 고르면 그 사람만", (await run("보라")).length === 2);
-		const none = await run(NO_SPEAKER);
-		check("'없음'이면 화자 없는 줄까지", none.length === 6 && none.some((h: any) => h.path === "메모/그냥.md"), JSON.stringify(none.map((h: any) => h.path)));
-		check("날짜 제목은 그 날짜", none.find((h: any) => h.path === "메모/24.03.01.md")?.date === "2024.03.01");
+		check("이름 없이 저장된 줄은 줄 단위, 화자 없음", all.filter((h: any) => h.path === "카톡/2023.12.01.md").every((h: any) => h.speaker === null && h.lines.length === 1));
+		check("화자 고르면 그 사람만", (await run("딸기", { speaker: "보라" })).length === 2);
+		const others = await run("딸기", { others: true });
+		check("'키메라가 쓰지 않은 글도'면 다른 글도 줄 단위로", others.length === 8 && others.some((h: any) => h.path === "메모/그냥.md" && h.text === "딸기는 맛있다"), JSON.stringify(others.map((h: any) => h.path)));
+		check("날짜 제목은 그 날짜", others.find((h: any) => h.path === "메모/24.03.01.md")?.date === "2024.03.01");
 		const ln = all.find((h: any) => h.text === "딸기 먹자");
 		check("줄 번호는 속성 칸 포함", ln?.line === 3, String(ln?.line));
-		check("기간", (await run("", { from: "2024.01.06", to: "2024.01.31" })).length === 1);
-		check("폴더", (await run(NO_SPEAKER, { inScope: (f: any) => f.path.startsWith("메모/") })).length === 2);
+		check("기간", (await run("딸기", { from: "2024.01.06", to: "2024.01.31" })).length === 1);
+		check("폴더", (await run("딸기", { others: true, inScope: (f: any) => f.path.startsWith("메모/") })).length === 2);
+		const both = await run("사과 감자");
+		const long = both.find((h: any) => h.speaker === "보라");
+		check("띄어 쓴 낱말은 모두 들어간 것만 (빈 줄로 나뉜 긴 메시지도 하나로)", both.length === 2 && long?.start === 3 && long?.lines.length === 3, JSON.stringify(both.map((h: any) => [h.speaker, h.text])));
+		check("긴 메시지는 처음 찾은 줄로", long?.line === 3, String(long?.line));
+		check("낱말 하나만 있으면 안 걸림", (await run("사과 고구마")).length === 0);
+		const glued = await run("사과감자", { others: true });
+		check("붙여 써도 띄어 쓴 글이 걸림 (띄어쓰기 무시)", glued.some((h: any) => h.text === "사과 감자 샐러드") && glued.some((h: any) => h.text === "사과감자") && !glued.some((h: any) => h.speaker === "보라"), JSON.stringify(glued.map((h: any) => h.text)));
+		const re = tokenRegex(tokens("사과감자 샐러드"))!;
+		check("칠하기 정규식도 띄어쓰기 무시", (("사과 감자 샐러드").match(re) ?? []).join("|") === "사과 감자|샐러드", String(("사과 감자 샐러드").match(re)));
 		check("화자 목록 (많이 나온 순)", JSON.stringify(ix.speakers) === JSON.stringify(["보라", "달"]), JSON.stringify(ix.speakers));
 	}
 

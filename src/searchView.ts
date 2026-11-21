@@ -1,15 +1,16 @@
-// 키메라 검색 창 (오른쪽 사이드바). 카톡 메시지 검색처럼: 찾을 말 + 폴더·화자·기간 → 최근 것부터
+// 키메라 검색 창 (오른쪽 사이드바). 카톡 메시지 검색처럼: 찾을 말 + 폴더·화자·기간·다른 글 → 최근 것부터
 import { ItemView, WorkspaceLeaf } from "obsidian";
 import type { ViewStateResult } from "obsidian";
 import { inputDate } from "./chat";
-import { Hit, NO_SPEAKER } from "./search";
+import { Hit, tokenRegex, tokens } from "./search";
 import type Chimaera from "./main";
 
 export const SEARCH_VIEW = "chimaera-search";
 
 interface SearchState {
 	query: string;
-	speaker: string;
+	speaker: string; // "" = 전부, 그 밖 = 그 사람만
+	others: boolean; // 키메라가 쓰지 않은 글도 찾기
 	from: string; // YYYY-MM-DD (달력 입력값)
 	to: string;
 	open: boolean; // 조건 칸 펼침
@@ -20,13 +21,14 @@ interface SearchState {
 const PAGE = 200;
 
 export class ChimaeraSearchView extends ItemView {
-	private st: SearchState = { query: "", speaker: "", from: "", to: "", open: false, scroll: 0, shown: PAGE };
+	private st: SearchState = { query: "", speaker: "", others: false, from: "", to: "", open: false, scroll: 0, shown: PAGE };
 	private hits: Hit[] = [];
 	private needle = "";
 	private inputEl!: HTMLInputElement;
 	private condEl!: HTMLDetailsElement;
 	private summaryEl!: HTMLElement;
 	private speakerEl!: HTMLSelectElement;
+	private othersEl!: HTMLInputElement;
 	private fromEl!: HTMLInputElement;
 	private toEl!: HTMLInputElement;
 	private countEl!: HTMLElement;
@@ -60,6 +62,12 @@ export class ChimaeraSearchView extends ItemView {
 		const next: SearchState = { ...this.st };
 		if (typeof s.query === "string") next.query = s.query;
 		if (typeof s.speaker === "string") next.speaker = s.speaker;
+		if (typeof s.others === "boolean") next.others = s.others;
+		// 2.0.0의 '없음 (화자 없는 줄까지 전부)' → 전체 + 다른 글도
+		if (next.speaker === "\u0000none") {
+			next.speaker = "";
+			next.others = true;
+		}
 		if (typeof s.from === "string") next.from = s.from;
 		if (typeof s.to === "string") next.to = s.to;
 		if (typeof s.open === "boolean") next.open = s.open;
@@ -126,6 +134,14 @@ export class ChimaeraSearchView extends ItemView {
 			this.run(false);
 		});
 
+		const othersLabel = body.createEl("label", { cls: "chimaera-sv-others" });
+		this.othersEl = othersLabel.createEl("input", { type: "checkbox" });
+		othersLabel.createSpan({ text: "키메라가 쓰지 않은 글도 찾기" });
+		this.othersEl.addEventListener("change", () => {
+			this.st.others = this.othersEl.checked;
+			this.run(false);
+		});
+
 		body.createDiv({ cls: "chimaera-sv-label", text: "기간" });
 		const dates = body.createDiv({ cls: "chimaera-sv-dates" });
 		this.fromEl = dates.createEl("input", { type: "date" });
@@ -169,11 +185,10 @@ export class ChimaeraSearchView extends ItemView {
 	private fillSpeakers() {
 		const sel = this.speakerEl;
 		sel.empty();
-		sel.createEl("option", { value: "", text: "전체 (화자 있는 줄)" });
-		sel.createEl("option", { value: NO_SPEAKER, text: "없음 (화자 없는 줄까지 전부)" });
+		sel.createEl("option", { value: "", text: "전체" });
 		const names = this.plugin.chatIndex.speakers;
 		for (const n of names) sel.createEl("option", { value: n, text: n });
-		if (this.st.speaker && this.st.speaker !== NO_SPEAKER && !names.includes(this.st.speaker))
+		if (this.st.speaker && !names.includes(this.st.speaker))
 			sel.createEl("option", { value: this.st.speaker, text: this.st.speaker });
 		sel.value = this.st.speaker;
 	}
@@ -182,6 +197,7 @@ export class ChimaeraSearchView extends ItemView {
 		this.inputEl.value = this.st.query;
 		this.condEl.open = this.st.open;
 		this.speakerEl.value = this.st.speaker;
+		this.othersEl.checked = this.st.others;
 		this.fromEl.value = this.st.from;
 		this.toEl.value = this.st.to;
 		this.updateSummary();
@@ -192,7 +208,8 @@ export class ChimaeraSearchView extends ItemView {
 		const parts: string[] = [];
 		const nf = new Set([...s.searchFolders, ...s.searchDeep]).size;
 		parts.push(nf ? `폴더 ${nf}개` : "볼트 전체");
-		parts.push(this.st.speaker === "" ? "화자 전체" : this.st.speaker === NO_SPEAKER ? "화자 없는 줄까지" : this.st.speaker);
+		parts.push(this.st.speaker === "" ? "화자 전체" : this.st.speaker);
+		if (this.st.others) parts.push("다른 글도");
 		if (this.st.from || this.st.to) parts.push(`${inputDate(this.st.from) || "처음"} ~ ${inputDate(this.st.to) || "끝"}`);
 		this.summaryEl.setText("조건: " + parts.join(" · "));
 	}
@@ -212,6 +229,7 @@ export class ChimaeraSearchView extends ItemView {
 		const hits = await this.plugin.chatIndex.search({
 			text: q,
 			speaker: this.st.speaker,
+			others: this.st.others,
 			from: inputDate(this.st.from),
 			to: inputDate(this.st.to),
 			inScope: (f) => this.plugin.inSearchScope(f),
@@ -229,7 +247,7 @@ export class ChimaeraSearchView extends ItemView {
 
 	private render() {
 		this.listEl.empty();
-		this.countEl.setText(this.hits.length ? `${this.hits.length}개` : "찾은 줄이 없습니다.");
+		this.countEl.setText(this.hits.length ? `${this.hits.length}개` : "찾은 말이 없습니다.");
 		const shown = Math.min(this.st.shown, this.hits.length);
 		for (let i = 0; i < shown; i++) this.item(this.hits[i]);
 		if (shown < this.hits.length) {
@@ -249,7 +267,7 @@ export class ChimaeraSearchView extends ItemView {
 		meta.createSpan({ cls: "chimaera-sv-who", text: h.speaker ?? "화자 없음" });
 		meta.createSpan({ cls: "chimaera-sv-date", text: h.date });
 		meta.createSpan({ cls: "chimaera-sv-file", text: h.basename, attr: { title: h.path } });
-		highlight(el.createDiv({ cls: "chimaera-sv-preview" }), h.text, this.needle);
+		highlight(el.createDiv({ cls: "chimaera-sv-preview" }), h.text.replace(/\n+/g, " "), this.needle);
 		el.addEventListener("click", () => this.plugin.jumpTo(h, this.needle));
 	}
 
@@ -258,21 +276,22 @@ export class ChimaeraSearchView extends ItemView {
 	}
 }
 
-/** 찾은 말을 칠한 미리보기. 긴 줄은 처음 찾은 곳 근처만 */
-function highlight(el: HTMLElement, text: string, needle: string) {
-	const low = text.toLowerCase();
-	const n = needle.toLowerCase();
-	const first = low.indexOf(n);
+/** 찾은 말을 칠한 미리보기 (낱말마다, 띄어쓰기 무시). 긴 글은 처음 찾은 곳 근처만 */
+function highlight(el: HTMLElement, text: string, query: string) {
+	const re = tokenRegex(tokens(query));
+	const first = re ? text.search(re) : -1;
 	const start = first > 40 ? first - 30 : 0;
 	const shown = text.slice(start, start + 300);
-	const lowShown = low.slice(start, start + 300);
 	if (start > 0) el.appendText("…");
 	let at = 0;
-	let i: number;
-	while (n && (i = lowShown.indexOf(n, at)) !== -1) {
-		el.appendText(shown.slice(at, i));
-		el.createEl("mark", { text: shown.slice(i, i + n.length) });
-		at = i + n.length;
+	if (re) {
+		re.lastIndex = 0;
+		for (const m of shown.matchAll(re)) {
+			if (!m[0]) continue;
+			el.appendText(shown.slice(at, m.index));
+			el.createEl("mark", { text: m[0] });
+			at = m.index! + m[0].length;
+		}
 	}
 	el.appendText(shown.slice(at));
 	if (start + 300 < text.length) el.appendText("…");
