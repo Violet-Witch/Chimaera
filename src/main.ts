@@ -1404,6 +1404,16 @@ class ChimaeraSettingTab extends PluginSettingTab {
 
 	/** 제목으로는 안 찾을 노트 목록 (검색 + 체크) */
 	private noteChecklist(parent: HTMLElement) {
+		const s = this.plugin.settings;
+		const paint = this.fold(
+			parent,
+			"notes",
+			() => (s.linkTitleExcludes.length ? `노트 ${s.linkTitleExcludes.length}개 체크함` : "체크한 노트 없음"),
+			(body) => this.noteChecklistBody(body, () => paint())
+		);
+	}
+
+	private noteChecklistBody(parent: HTMLElement, onChange: () => void) {
 		const pl = this.plugin;
 		const s = pl.settings;
 		const wrap = parent.createDiv({ cls: "chimaera-tree" });
@@ -1431,6 +1441,7 @@ class ChimaeraSettingTab extends PluginSettingTab {
 				cb.onchange = async () => {
 					s.linkTitleExcludes = cb.checked ? [...s.linkTitleExcludes, f.path] : s.linkTitleExcludes.filter((x) => x !== f.path);
 					await pl.saveSettings();
+					onChange();
 				};
 				label.createSpan({ text: f.basename });
 				const dir = f.parent && f.parent.path !== "/" ? f.parent.path : "";
@@ -1446,6 +1457,16 @@ class ChimaeraSettingTab extends PluginSettingTab {
 
 	/** 말풍선·검색의 이름 목록 (검색 + 체크). 후보는 카톡 노트에 나온 "…: " */
 	private nameChecklist(parent: HTMLElement) {
+		const s = this.plugin.settings;
+		const paint = this.fold(
+			parent,
+			"names",
+			() => (s.chatNames.length ? `이름 ${s.chatNames.length}개 체크함` : "체크한 이름 없음 (키메라가 판단)"),
+			(body) => this.nameChecklistBody(body, () => paint())
+		);
+	}
+
+	private nameChecklistBody(parent: HTMLElement, onChange: () => void) {
 		const pl = this.plugin;
 		const s = pl.settings;
 		const wrap = parent.createDiv({ cls: "chimaera-tree" });
@@ -1483,6 +1504,7 @@ class ChimaeraSettingTab extends PluginSettingTab {
 				cb.checked = s.chatNames.includes(n);
 				cb.onchange = async () => {
 					s.chatNames = cb.checked ? [...s.chatNames, n] : s.chatNames.filter((x) => x !== n);
+					onChange();
 					await changed();
 				};
 				label.createSpan({ text: n });
@@ -1497,16 +1519,14 @@ class ChimaeraSettingTab extends PluginSettingTab {
 		if (pl.chatIndex.candidates.length === 0) pl.chatIndex.load().then(() => { if (pl.chatIndex.candidates.length) render(); });
 	}
 
-	/** 접어 둔 폴더 트리: 평소엔 "폴더 n개 고름 ▸" 한 줄, 누르면 펼침. 펼친 상태는 설정 화면을 다시 그려도 유지 */
-	private tree(parent: HTMLElement, key: string, expanded: Set<string>, opt: TreeOptions) {
+	/**
+	 * 접어 둔 칸: 평소엔 "▸ 요약" 한 줄, 누르면 펼침. 속은 처음 펼칠 때 그림.
+	 * 펼친 상태는 설정 화면을 다시 그려도 유지. 돌려주는 함수로 요약을 다시 씀
+	 */
+	private fold(parent: HTMLElement, key: string, summary: () => string, build: (body: HTMLElement) => void): () => void {
 		const box = parent.createDiv({ cls: "chimaera-fold" });
 		const head = box.createDiv({ cls: "chimaera-fold-head" });
 		const body = box.createDiv({ cls: "chimaera-fold-body" });
-		const summary = () => {
-			if (opt.single !== undefined) return opt.selected[0] ? opt.selected[0] : opt.single;
-			const n = new Set([...opt.selected, ...opt.deep]).size;
-			return n ? `폴더 ${n}개 고름` : "고른 폴더 없음";
-		};
 		const paint = () => head.setText(`${this.openTrees.has(key) ? "▾" : "▸"} ${summary()}`);
 		let built = false;
 		const show = () => {
@@ -1514,16 +1534,7 @@ class ChimaeraSettingTab extends PluginSettingTab {
 			body.toggle(open);
 			if (open && !built) {
 				built = true;
-				new FolderTree(this.app, body, expanded, {
-					...opt,
-					onChange: async (sel, deep, off) => {
-						opt.selected = sel;
-						opt.deep = deep;
-						opt.off = off;
-						await opt.onChange(sel, deep, off);
-						paint();
-					},
-				});
+				build(body);
 			}
 			paint();
 		};
@@ -1533,6 +1544,28 @@ class ChimaeraSettingTab extends PluginSettingTab {
 			show();
 		};
 		show();
+		return paint;
+	}
+
+	/** 접어 둔 폴더 트리: "▸ 폴더 n개 고름" */
+	private tree(parent: HTMLElement, key: string, expanded: Set<string>, opt: TreeOptions) {
+		const summary = () => {
+			if (opt.single !== undefined) return opt.selected[0] ? opt.selected[0] : opt.single;
+			const n = new Set([...opt.selected, ...opt.deep]).size;
+			return n ? `폴더 ${n}개 고름` : "고른 폴더 없음";
+		};
+		const paint = this.fold(parent, key, summary, (body) => {
+			new FolderTree(this.app, body, expanded, {
+				...opt,
+				onChange: async (sel, deep, off) => {
+					opt.selected = sel;
+					opt.deep = deep;
+					opt.off = off;
+					await opt.onChange(sel, deep, off);
+					paint();
+				},
+			});
+		});
 	}
 
 	display(): void {
