@@ -1659,8 +1659,12 @@ class ChimaeraSettingTab extends PluginSettingTab {
 
 		new Setting(el)
 			.setName("링크 없는 글 찾기")
-			.setDesc("고른 폴더에서 위키링크가 하나도 없는 글을 찾아 목록으로 보여 줍니다. 목록에서 이름을 누르면 그 글이 열립니다.")
+			.setHeading()
 			.addButton((b) => b.setButtonText("찾기").setCta().onClick(() => pl.showUnlinked()));
+		el.createEl("p", {
+			cls: "setting-item-description",
+			text: "고른 폴더에서 위키링크가 하나도 없는 글을 찾아 목록으로 보여 줍니다. 목록에서 이름을 누르면 그 글이 열립니다.",
+		});
 		this.tree(el, "linkCheck", this.expandedCheck, {
 			selected: s.linkCheckFolders,
 			deep: s.linkCheckDeep,

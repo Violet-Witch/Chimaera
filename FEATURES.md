@@ -1,8 +1,8 @@
-# Chimaera 기능 정리 (2.1.1, 코드 기준)
+# Chimaera 기능 정리 (2.1.2, 코드 기준)
 
 `src/` 원본(main.ts, kakao.ts, links.ts, folders.ts, marks.ts, 2.0.0부터 chat.ts, bubbles.ts, search.ts, searchView.ts)과 styles.css만 읽고 정리했다. 기존 HANDOFF.md·FEATURES.md는 참고하지 않았다.
 
-- id `chimaera`, 버전 2.1.1, minAppVersion 1.4.0, `isDesktopOnly: false`
+- id `chimaera`, 버전 2.1.2, minAppVersion 1.4.0, `isDesktopOnly: false`
 - 화면에 보이는 이름은 '키메라'
 
 ---
@@ -64,7 +64,7 @@
 - **별명 속성 이름**: 기본 `aliases`. 값이 목록이면 목록으로, 글자면 쉼표로 나눠 읽는다.
 - **제목으로 찾지 않을 노트**: 인물 노트 체크리스트. '노트 이름 찾기' 검색칸, 체크한 노트가 위로, 폴더 배지. 체크한 노트는 별명으로만 찾는다. 인물 폴더를 안 골랐으면 '링크할 노트 폴더를 먼저 골라 주십시오.'
 - **링크 방식**: 맨 아래 줄 / 제자리
-- **링크 없는 글 찾기**: 설정 줄 오른쪽 '찾기' + 아래 트리
+- **링크 없는 글 찾기** (2.1.2부터 소제목): 소제목 줄 오른쪽 '찾기', 설명, 아래 트리
 - '지우기'는 '삭제' 탭에
 
 ### 찾기 규칙
