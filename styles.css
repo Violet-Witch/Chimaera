@@ -1,0 +1,140 @@
+.chimaera-tree {
+  border: 1px solid var(--background-modifier-border);
+  border-radius: var(--radius-m);
+  margin: 0 0 var(--size-4-4);
+  overflow: hidden;
+}
+.chimaera-search {
+  width: 100%;
+  border: none !important;
+  border-bottom: 1px solid var(--background-modifier-border) !important;
+  border-radius: 0 !important;
+  padding: var(--size-4-2) var(--size-4-3) !important;
+  font-size: var(--font-ui-small);
+  background: transparent;
+}
+.chimaera-tree-list {
+  max-height: 260px;
+  overflow-y: auto;
+  padding: var(--size-4-1) var(--size-4-2);
+}
+.chimaera-row {
+  display: flex;
+  align-items: center;
+  gap: var(--size-4-2);
+  padding: 3px 0;
+  font-size: var(--font-ui-small);
+}
+.chimaera-arrow {
+  width: 14px;
+  flex: none;
+  text-align: center;
+  color: var(--text-muted);
+}
+.chimaera-arrow.is-clickable {
+  cursor: pointer;
+}
+.chimaera-arrow.is-clickable:hover {
+  color: var(--text-normal);
+}
+.chimaera-label {
+  display: flex;
+  align-items: center;
+  gap: var(--size-4-2);
+  cursor: pointer;
+  min-width: 0;
+}
+.chimaera-label span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.chimaera-badge {
+  font-size: var(--font-ui-smaller);
+  color: var(--text-faint);
+  white-space: nowrap;
+}
+.chimaera-deep {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  font-size: var(--font-ui-smaller);
+  color: var(--text-muted);
+  cursor: pointer;
+  white-space: nowrap;
+}
+.chimaera-empty {
+  padding: var(--size-4-2);
+  font-size: var(--font-ui-small);
+  color: var(--text-faint);
+}
+.chimaera-preview {
+  margin: 0 0 var(--size-4-3);
+}
+.chimaera-drop {
+  border: 2px dashed var(--background-modifier-border);
+  border-radius: 10px;
+  padding: 40px 16px;
+  text-align: center;
+  color: var(--text-muted);
+  margin: 8px 0 16px;
+}
+.chimaera-drop.is-over {
+  border-color: var(--interactive-accent);
+  color: var(--text-normal);
+  background: var(--background-modifier-hover);
+}
+.chimaera-file {
+  width: 100%;
+}
+.chimaera-error {
+  color: var(--text-error);
+}
+/* 카톡 가져오기 창의 사용 안내 */
+.chimaera-warning {
+  color: var(--text-warning);
+  font-size: var(--font-ui-small);
+}
+/* 링크 없는 글 목록 창 */
+.chimaera-file-list {
+  max-height: 60vh;
+  overflow-y: auto;
+  padding: var(--size-4-1) var(--size-4-2);
+}
+.chimaera-file-link {
+  cursor: pointer;
+}
+/* 보라(실행)는 원래 밝아서 조금만, 빨강(경고)은 원래 진해서 더
+   옵시디언 1.14는 setWarning()이 mod-warning 대신 "mod-destructive mod-cta"를 붙임.
+   그래서 보라는 mod-destructive 아닌 mod-cta만, 빨강은 mod-destructive(옛 버전은 mod-warning)로 잡음 */
+.chimaera-settings button.mod-cta:not(.mod-destructive):hover,
+.chimaera-modal button.mod-cta:not(.mod-destructive):hover {
+  filter: brightness(1.1);
+}
+.chimaera-settings button.mod-destructive:hover,
+.chimaera-modal button.mod-destructive:hover,
+.chimaera-settings button.mod-warning:hover,
+.chimaera-modal button.mod-warning:hover {
+  filter: brightness(1.4);
+}
+.chimaera-progress {
+  margin-top: 4px;
+  font-size: var(--font-ui-smaller);
+  opacity: .8;
+}
+.chimaera-stop {
+  margin-top: 6px;
+}
+/* 키메라가 속성에 적어 두는 표시(chimaera-…)는 속성 칸에서 숨김.
+   키메라 속성밖에 없는 글은 속성 칸 자체를 숨김(빈 '속성' 칸만 덩그러니 보이지 않게) */
+.metadata-property[data-property-key^="chimaera-"] {
+  display: none;
+}
+/* 라이브 프리뷰는 옵시디언 규칙(.markdown-source-view.is-live-preview.show-properties .metadata-container:not(.mod-error))이
+   더 구체적이라 그대로 두면 빈 칸이 보임 → 같은 앞부분을 붙여 이김 */
+.metadata-container:not(:has(.metadata-property:not([data-property-key^="chimaera-"]))),
+.markdown-source-view.is-live-preview.show-properties .metadata-container:not(.mod-error):not(:has(.metadata-property:not([data-property-key^="chimaera-"]))),
+.markdown-preview-view .metadata-container:not(.mod-error):not(:has(.metadata-property:not([data-property-key^="chimaera-"]))) {
+  display: none;
+}

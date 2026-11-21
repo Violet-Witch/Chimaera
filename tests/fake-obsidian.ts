@@ -1,0 +1,64 @@
+// 테스트용 가짜 obsidian 모듈 (실제 디스크 폴더를 볼트로 씀)
+import * as fs from "fs";
+import * as path from "path";
+import { parse as yamlParse } from "yaml";
+export const parseYaml = (s: string) => yamlParse(s);
+export const log: string[] = [];
+export class TAbstractFile { path = ""; name = ""; parent: TFolder | null = null; vault!: Vault; }
+export class TFile extends TAbstractFile { basename = ""; extension = ""; }
+export class TFolder extends TAbstractFile { get children(): TAbstractFile[] { return this.vault.childrenOf(this.path); } }
+export function normalizePath(p: string) { return p.replace(/\\/g, "/").replace(/\/+/g, "/").replace(/^\/|\/$/g, "") || "/"; }
+export class Notice { constructor(m: any) { if (typeof m === "string") log.push("[알림] " + m); else log.push("[진행 알림 열림]"); } hide() { log.push("[진행 알림 닫힘]"); } setMessage() { return this; } }
+const stub: any = () => ({ setText() {}, addEventListener() {}, disabled: false, createSpan: () => stub(), createDiv: () => stub(), createEl: () => stub() });
+(globalThis as any).document = { createDocumentFragment: () => stub() };
+(globalThis as any).window = { setTimeout: (f: any, ms: number) => setTimeout(f, ms), clearTimeout };
+function parseFm(text: string): any {
+  const m = /^---\n([\s\S]*?)\n---/.exec(text); if (!m) return undefined;
+  const o: any = {}; let key = "";
+  for (const line of m[1].split("\n")) {
+    const kv = /^(\w+):\s*(.*)$/.exec(line);
+    if (kv) { key = kv[1]; const v = kv[2].trim();
+      if (v.startsWith("[")) o[key] = v.slice(1, -1).split(",").map(s => s.trim()).filter(Boolean);
+      else if (v === "") o[key] = []; else o[key] = v; }
+    else { const li = /^\s*-\s*(.*)$/.exec(line); if (li && key) o[key].push(li[1].trim()); }
+  }
+  return o;
+}
+export class Vault {
+  constructor(public root: string) {}
+  private mk(rel: string): TAbstractFile | null {
+    const abs = path.join(this.root, rel); if (!fs.existsSync(abs)) return null;
+    const st = fs.statSync(abs); const f = st.isDirectory() ? new TFolder() : new TFile();
+    f.vault = this; f.path = rel; f.name = path.basename(rel);
+    const pr = path.dirname(rel); if (rel) { const pf = new TFolder(); pf.vault = this; pf.path = pr === "." ? "/" : pr; pf.name = path.basename(pf.path); f.parent = pf; }
+    if (f instanceof TFile) { f.extension = path.extname(rel).slice(1); f.basename = path.basename(rel, "." + f.extension); }
+    return f;
+  }
+  childrenOf(rel: string) { const abs = path.join(this.root, rel); return fs.readdirSync(abs).map(n => this.mk(rel ? rel + "/" + n : n)!); }
+  getAbstractFileByPath(p: string) { return p === "/" ? this.mk("") : this.mk(p); }
+  getRoot() { return this.mk("") as TFolder; }
+  getAllLoadedFiles(): TAbstractFile[] { const out: TAbstractFile[] = []; const walk = (rel: string) => { for (const c of this.childrenOf(rel)) { if (c.name.startsWith(".")) continue; out.push(c); if (c instanceof TFolder) walk(c.path); } }; walk(""); return out; }
+  getMarkdownFiles() { return this.getAllLoadedFiles().filter((f): f is TFile => f instanceof TFile && f.extension === "md"); }
+  async read(f: TFile) { return fs.readFileSync(path.join(this.root, f.path), "utf8"); }
+  async cachedRead(f: TFile) { return this.read(f); }
+  async modify(f: TFile, d: string) { fs.writeFileSync(path.join(this.root, f.path), d); log.push("수정 " + f.path); }
+  async create(p: string, d: string) { fs.writeFileSync(path.join(this.root, p), d); log.push("생성 " + p); }
+  async createFolder(p: string) { fs.mkdirSync(path.join(this.root, p)); log.push("폴더 " + p); }
+  async process(f: TFile, fn: (s: string) => string) { const o = await this.read(f); const n = fn(o); if (n !== o) await this.modify(f, n); return n; }
+  on() { return {}; }
+}
+export class App { vault: Vault; metadataCache: any; fileManager: any; workspace: any = { on() { return {}; } };
+  constructor(root: string) { this.vault = new Vault(root);
+    const vault = this.vault;
+    this.metadataCache = {
+      getFileCache: (f: TFile) => { const t = fs.readFileSync(path.join(root, f.path), "utf8");
+        return { frontmatter: parseFm(t), links: [...t.matchAll(/\[\[([^\]|]+)(?:\|[^\]]*)?\]\]/g)].map(m => ({ link: m[1] })) }; },
+      fileToLinktext: (f: TFile) => { const same = vault.getMarkdownFiles().filter(x => x.basename === f.basename); return same.length > 1 ? f.path.replace(/\.md$/, "") : f.basename; },
+      getFirstLinkpathDest: (lp: string) => vault.getMarkdownFiles().find(x => x.path.replace(/\.md$/, "") === lp) ?? vault.getMarkdownFiles().find(x => x.basename === lp) ?? null,
+    };
+    this.fileManager = { trashFile: async (f: TFile) => { fs.rmSync(path.join(root, f.path)); log.push("휴지통 " + f.path); } }; } }
+export class Plugin { manifest = { id: "chimaera" }; data: any = null; constructor(public app: App) {}
+  async loadData() { return this.data; } async saveData(d: any) { this.data = JSON.parse(JSON.stringify(d)); }
+  addSettingTab() {} addRibbonIcon() {} registerEvent() {} addCommand() {} }
+export class PluginSettingTab {}
+export function addIcon(..._a: any[]) {} export class Modal {} export class Setting {} export class Menu {}
