@@ -1,6 +1,6 @@
 {
   "name": "chimaera",
-  "version": "1.3.0",
+  "version": "2.0.0",
   "private": true,
   "description": "옵시디언 플러그인 키메라: 백링크, 폴더 인덱스, 카톡 대화 저장",
   "scripts": {

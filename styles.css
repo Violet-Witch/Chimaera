@@ -138,3 +138,172 @@
 .markdown-preview-view .metadata-container:not(.mod-error):not(:has(.metadata-property:not([data-property-key^="chimaera-"]))) {
   display: none;
 }
+
+/* ── 말풍선 보기 (1.4.0) ── 테마 기본색을 따르고, 설정에서 고른 색은 .chimaera-chat에 변수로 들어옴 */
+.chimaera-chat {
+  --chimaera-mine-bg: var(--interactive-accent);
+  --chimaera-mine-fg: var(--text-on-accent);
+  --chimaera-other-bg: var(--background-secondary-alt);
+  --chimaera-other-fg: var(--text-normal);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 0 0 var(--p-spacing);
+}
+.chimaera-msg {
+  display: flex;
+  flex-direction: column;
+  max-width: 78%;
+}
+.chimaera-msg.is-other {
+  align-self: flex-start;
+  align-items: flex-start;
+}
+.chimaera-msg.is-mine {
+  align-self: flex-end;
+  align-items: flex-end;
+}
+.chimaera-msg-name {
+  font-size: var(--font-ui-smaller);
+  color: var(--text-muted);
+  margin: 6px 0 2px 2px;
+}
+.chimaera-bubble {
+  padding: 6px 10px;
+  border-radius: 10px;
+  line-height: var(--line-height-normal);
+  overflow-wrap: anywhere;
+  background: var(--chimaera-other-bg);
+  color: var(--chimaera-other-fg);
+}
+.chimaera-msg.is-mine .chimaera-bubble {
+  background: var(--chimaera-mine-bg);
+  color: var(--chimaera-mine-fg);
+}
+.chimaera-msg.is-mine .chimaera-bubble a {
+  color: inherit;
+  text-decoration: underline;
+}
+.chimaera-chat-day,
+.chimaera-chat-month {
+  align-self: center;
+  margin: 10px 0 4px;
+  padding: 2px 10px;
+  border-radius: 10px;
+  font-size: var(--font-ui-smaller);
+  color: var(--text-muted);
+  background: var(--background-modifier-hover);
+}
+.chimaera-chat-month {
+  font-weight: var(--font-semibold);
+}
+.chimaera-chat-plain {
+  color: var(--text-muted);
+}
+.chimaera-flash {
+  animation: chimaera-flash 1.6s ease-out;
+}
+@keyframes chimaera-flash {
+  0%, 40% { box-shadow: 0 0 0 3px var(--text-highlight-bg); }
+  100% { box-shadow: 0 0 0 3px transparent; }
+}
+
+/* ── 키메라 검색 창 ── */
+.chimaera-search-view {
+  padding: 0 !important;
+}
+.chimaera-sv-top {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--background-secondary);
+  padding: var(--size-4-2) var(--size-4-3);
+  border-bottom: 1px solid var(--background-modifier-border);
+}
+.chimaera-sv-input {
+  width: 100%;
+}
+.chimaera-sv-cond {
+  margin-top: var(--size-4-2);
+  font-size: var(--font-ui-small);
+}
+.chimaera-sv-cond summary {
+  cursor: pointer;
+  color: var(--text-muted);
+}
+.chimaera-sv-cond-body {
+  padding-top: var(--size-4-2);
+}
+.chimaera-sv-cond-body .chimaera-tree {
+  margin-bottom: var(--size-4-2);
+}
+.chimaera-sv-cond-body .chimaera-tree-list {
+  max-height: 180px;
+}
+.chimaera-sv-label {
+  color: var(--text-muted);
+  font-size: var(--font-ui-smaller);
+  margin: var(--size-4-2) 0 var(--size-4-1);
+}
+.chimaera-sv-speaker {
+  width: 100%;
+}
+.chimaera-sv-dates {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--size-4-1);
+}
+.chimaera-sv-dates input {
+  flex: 1 1 110px;
+  min-width: 0;
+}
+.chimaera-sv-count {
+  padding: var(--size-4-2) var(--size-4-3) 0;
+  font-size: var(--font-ui-smaller);
+  color: var(--text-muted);
+}
+.chimaera-sv-list {
+  padding: var(--size-4-1) var(--size-4-2) var(--size-4-4);
+}
+.chimaera-sv-item {
+  padding: var(--size-4-2);
+  border-radius: var(--radius-s);
+  cursor: pointer;
+}
+.chimaera-sv-item:hover {
+  background: var(--background-modifier-hover);
+}
+.chimaera-sv-meta {
+  display: flex;
+  gap: var(--size-4-2);
+  font-size: var(--font-ui-smaller);
+  color: var(--text-muted);
+  margin-bottom: 2px;
+}
+.chimaera-sv-who {
+  font-weight: var(--font-semibold);
+  color: var(--text-normal);
+}
+.chimaera-sv-file {
+  margin-left: auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.chimaera-sv-preview {
+  font-size: var(--font-ui-small);
+  overflow-wrap: anywhere;
+}
+.chimaera-sv-preview mark {
+  background: var(--text-highlight-bg);
+  color: inherit;
+}
+.chimaera-sv-more {
+  width: 100%;
+  margin-top: var(--size-4-2);
+}
+/* 검색에서 데려올 때 옵시디언은 문단 전체를 칠함 → 말풍선 구간에서는 끄고 그 말풍선만 칠함 */
+.is-flashing:has(> .chimaera-chat) {
+  background-color: transparent !important;
+}

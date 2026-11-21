@@ -11,6 +11,8 @@ import { applyInline, removeAll, renameInRecords } from "../src/links";
 import { KakaoMessage, buildDayFile, buildPeriodFile, escapeMarkdown, groupByDay, mergeDayFile, mergePeriodFile } from "../src/kakao";
 import { applyBottom } from "../src/links";
 import { migrate, readProps, setProps, splitFrontmatter } from "../src/marks";
+import { parseChat, titleDate, unescapeMd, visible } from "../src/chat";
+import { NO_SPEAKER } from "../src/search";
 import * as oldKakao from "./v1.0.0/kakao";
 import * as oldLinks from "./v1.0.0/links";
 
@@ -146,6 +148,7 @@ async function plugin() {
 	const k2 = fs.readFileSync(path.join(FIX, "kakao/2_나중에내보낸거_겹침.txt"), "utf8");
 	await pl.importKakaoFile(new File([k1], "1.txt"));
 	await pl.importKakaoFile(new File([k2], "2.txt"));
+	check("가져오면 이름(바꾼 이름)이 이름 목록에 자동으로", JSON.stringify(s.chatNames) === JSON.stringify(["보라", "슈쥬언니", "유삐"]), JSON.stringify(s.chatNames));
 	check("일별 년/월 폴더", exists("카톡/2023/2023.12/2023.12.31.md") && exists("카톡/2024/2024.02/2024.02.03.md"));
 	check("이름 바꾸기", bd("카톡/2023/2023.12/2023.12.31.md").startsWith("보라: 언닝"));
 	check("겹친 날 건너뜀", notices().pop()?.includes("이미 있어 건너뛴 날 2일") ?? false);
@@ -280,6 +283,58 @@ async function plugin() {
 	const un = pl.unlinkedIn(["링크검사"], [], []).map((f: any) => f.path);
 	check("나가는 링크 없는 글만", JSON.stringify(un) === JSON.stringify(["링크검사/없음.md"]), JSON.stringify(un));
 	check("하위까지 켜면 안쪽도", pl.unlinkedIn(["링크검사"], ["링크검사"], []).length === 2);
+
+	// ── 말풍선·검색 (1.4.0)
+	console.log("말풍선·검색 줄 읽기");
+	{
+		const body = ["보라: 언니", "달: 움?", "둘째 줄", "참고: 이건 내용", "보라: 응", "", "[[보라]] [[달]]"];
+		const known = new Set(["보라", "달"]);
+		const c = parseChat(body, known);
+		check("이름 줄 / 이어지는 줄", c[0].kind === "start" && c[0].speaker === "보라" && c[1].speaker === "달" && c[2].kind === "cont" && c[2].speaker === "달", JSON.stringify(c.slice(0, 3)));
+		check("이름 목록에 없고 한 번뿐인 '참고:'는 이어지는 줄", c[3].kind === "cont" && c[3].speaker === "달" && c[3].text === "참고: 이건 내용", JSON.stringify(c[3]));
+		check("이름 목록에 있으면 이름", parseChat(body, new Set([...known, "참고"]))[3].kind === "start");
+		check("이름 목록을 아직 못 모았으면 모두 이름", parseChat(body)[3].kind === "start" && parseChat(["달: 한 번", "보라: 나도 한 번"])[1].speaker === "보라");
+		check("맨 아래 링크 줄", c[6].kind === "links");
+		const nl = parseChat(["[25.11.01]", "ㅇㅇ", "그 이후: 어쩌고", "저쩌고", "", "[25.11.02]", "보라: 이름 있는 날", "둘째 줄"]);
+		check("첫 줄에 이름이 없는 날은 통째로 평범한 글", nl.slice(1, 4).every((c) => c.kind === "plain" && c.speaker === null), JSON.stringify(nl.slice(1, 4)));
+		check("다음 날 라벨부터 다시 봄", nl[6].kind === "start" && nl[7].kind === "cont" && nl[7].speaker === "보라");
+		const nn = parseChat(["보라: 이거", "샵검색: \\#궁금", "샵검색: \\#또", "달: 응"], new Set(["샵검색"]), new Set(["보라", "달"]));
+		check("이름 목록이 있으면 목록에 없는 말은 여러 번 나와도 이어지는 줄", nn[1].kind === "cont" && nn[2].kind === "cont" && nn[2].speaker === "보라" && nn[2].text === "샵검색: #또" && nn[3].speaker === "달", JSON.stringify(nn));
+		check("이름 목록에 없는 말로 시작하는 날은 이름 없는 날", parseChat(["장점: 어쩌고", "보라: 응"], new Set(), new Set(["보라"]))[1].kind === "plain");
+		const p = parseChat(["[24.01.05]", "보라: a", "[[인물/달|달]]: b", "", "[24.01.06]", "보라: c"]);
+		check("월별 라벨 날짜", p[1].date === "2024.01.05" && p[5].date === "2024.01.06" && p[0].kind === "day");
+		check("제자리 링크로 바뀐 이름", p[2].speaker === "달" && p[2].nameLen === 3, JSON.stringify(p[2]));
+		check("이스케이프 풀기", unescapeMd("a\\*b\\# \\[x\\]") === "a*b# [x]" && visible("\\- 목록") === "- 목록", unescapeMd("a\\*b\\# \\[x\\]"));
+		check("저장할 때 이스케이프한 그대로 되돌림", unescapeMd(escapeMarkdown("1) a*b [[x]] \\ #태그")) === "1) a*b [[x]] \\ #태그");
+		check("제목 날짜 세 모양", titleDate("24.01.05") === "2024.01.05" && titleDate("2024.01.05") === "2024.01.05" && titleDate("2024.1.5") === "2024.01.05");
+		check("날짜 아닌 제목", titleDate("2024.13.01") === null && titleDate("메모 24.01.05") === null && titleDate("2024.01") === null);
+	}
+	freshVault();
+	pl = await plugin();
+	wr("카톡/2024/2024.01/2024.01.05.md", "---\nchimaera-count: 4\n---\n보라: 딸기 먹자\n달: 싫어\n딸기 말고\n보라: 왜\n");
+	wr("카톡/2024.02.md", '---\nchimaera-days: ["2024.02.01=2"]\n---\n[24.02.01]\n달: 딸기 \\#좋아\n보라: ㅇㅋ\n');
+	wr("카톡/2024/2024.01/2024.01.06.md", "---\nchimaera-count: 1\n---\n보라: 딸기\n");
+	wr("메모/24.03.01.md", "딸기 샀다\n");
+	wr("메모/그냥.md", "딸기는 맛있다\n");
+	{
+		const ix = pl.chatIndex;
+		const run = (speaker: string, extra: any = {}) => ix.search({ text: "딸기", speaker, from: "", to: "", inScope: () => true, ...extra });
+		const all = await run("");
+		check("화자 비우면 화자 있는 줄만", all.every((h: any) => h.speaker !== null) && all.length === 4, JSON.stringify(all.map((h: any) => [h.speaker, h.text])));
+		check("최근 것부터", all[0].date === "2024.02.01" && all[all.length - 1].date === "2024.01.05", all.map((h: any) => h.date).join(","));
+		check("같은 날은 뒤 줄 먼저", all[2].text === "딸기 말고" && all[3].text === "딸기 먹자", all.map((h: any) => h.text).join(","));
+		check("이어지는 줄은 앞 메시지 화자", all.find((h: any) => h.text === "딸기 말고")?.speaker === "달");
+		check("이스케이프 풀린 글자로 보임", all[0].text === "딸기 #좋아", all[0].text);
+		check("화자 고르면 그 사람만", (await run("보라")).length === 2);
+		const none = await run(NO_SPEAKER);
+		check("'없음'이면 화자 없는 줄까지", none.length === 6 && none.some((h: any) => h.path === "메모/그냥.md"), JSON.stringify(none.map((h: any) => h.path)));
+		check("날짜 제목은 그 날짜", none.find((h: any) => h.path === "메모/24.03.01.md")?.date === "2024.03.01");
+		const ln = all.find((h: any) => h.text === "딸기 먹자");
+		check("줄 번호는 속성 칸 포함", ln?.line === 3, String(ln?.line));
+		check("기간", (await run("", { from: "2024.01.06", to: "2024.01.31" })).length === 1);
+		check("폴더", (await run(NO_SPEAKER, { inScope: (f: any) => f.path.startsWith("메모/") })).length === 2);
+		check("화자 목록 (많이 나온 순)", JSON.stringify(ix.speakers) === JSON.stringify(["보라", "달"]), JSON.stringify(ix.speakers));
+	}
 
 	console.log(failed ? `\n실패 ${failed}개` : "\n전부 통과");
 	process.exit(failed ? 1 : 0);
