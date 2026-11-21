@@ -1,3 +1,4 @@
 node_modules/
 main.js
 tests/.out.js
+dist/

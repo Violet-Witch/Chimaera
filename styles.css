@@ -307,3 +307,78 @@
 .is-flashing:has(> .chimaera-chat) {
   background-color: transparent !important;
 }
+.chimaera-sv-others {
+  display: flex;
+  align-items: center;
+  gap: var(--size-4-2);
+  margin-top: var(--size-4-3);
+  cursor: pointer;
+}
+/* 빈 줄로 나뉜 긴 메시지: 문단 조각들을 한 말풍선처럼 붙임 */
+.chimaera-chat.is-continued {
+  margin-bottom: 0;
+}
+.chimaera-msg.is-joined {
+  width: 78%;
+}
+.chimaera-msg.is-joined .chimaera-bubble {
+  box-sizing: border-box;
+  width: 100%;
+}
+.chimaera-msg.is-join-bottom .chimaera-bubble {
+  border-bottom-left-radius: 0;
+  border-bottom-right-radius: 0;
+  padding-bottom: calc(6px + 0.5em);
+}
+.chimaera-msg.is-join-top .chimaera-bubble {
+  border-top-left-radius: 0;
+  border-top-right-radius: 0;
+  padding-top: calc(6px + 0.5em);
+}
+
+/* ── 설정 탭 (2.1.0) */
+.chimaera-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--size-4-1);
+  border-bottom: 1px solid var(--background-modifier-border);
+  margin-bottom: var(--size-4-3);
+}
+.chimaera-tab {
+  background: transparent !important;
+  box-shadow: none !important;
+  border: none;
+  border-bottom: 2px solid transparent;
+  border-radius: 0;
+  padding: var(--size-4-2) var(--size-4-3);
+  color: var(--text-muted);
+  cursor: pointer;
+}
+.chimaera-tab:hover {
+  color: var(--text-normal);
+}
+.chimaera-tab.is-active {
+  color: var(--text-normal);
+  border-bottom-color: var(--interactive-accent);
+  font-weight: var(--font-semibold);
+}
+
+/* 접어 둔 폴더 트리 */
+.chimaera-fold {
+  margin: 0 0 var(--size-4-4);
+}
+.chimaera-fold-head {
+  display: inline-block;
+  padding: var(--size-4-1) var(--size-4-2);
+  border-radius: var(--radius-s);
+  font-size: var(--font-ui-small);
+  color: var(--text-muted);
+  cursor: pointer;
+}
+.chimaera-fold-head:hover {
+  color: var(--text-normal);
+  background: var(--background-modifier-hover);
+}
+.chimaera-fold-body .chimaera-tree {
+  margin: var(--size-4-1) 0 0;
+}

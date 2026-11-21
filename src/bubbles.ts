@@ -12,6 +12,7 @@ export interface BubbleOptions {
 	otherColor: string;
 	known: ReadonlySet<string>;
 	names: ReadonlySet<string>; // 설정의 '이름' 목록 (비면 키메라가 판단)
+	inScope: (path: string) => boolean; // 말풍선을 보여 줄 폴더 안인지
 }
 
 interface Parsed {
@@ -52,6 +53,26 @@ function prevSpeaker(chat: ChatLine[], i: number): string | null {
 		if (c.kind === "day" || c.kind === "month" || c.kind === "plain" || c.kind === "links") return null;
 	}
 	return null;
+}
+
+/** 이 줄이 속한 메시지의 첫 줄 번호 (빈 줄로 나뉜 문단을 넘어서도) */
+function msgStart(chat: ChatLine[], i: number): number {
+	for (let j = i; j >= 0; j--) {
+		const k = chat[j].kind;
+		if (k === "start") return j;
+		if (k !== "cont" && k !== "blank") return i;
+	}
+	return i;
+}
+
+/** 이 줄 다음(빈 줄 건너뛰고)이 같은 메시지의 이어지는 줄인지 = 메시지가 다음 문단으로 이어짐 */
+function continuesAfter(chat: ChatLine[], i: number): boolean {
+	for (let j = i + 1; j < chat.length; j++) {
+		const k = chat[j].kind;
+		if (k === "blank") continue;
+		return k === "cont";
+	}
+	return false;
 }
 
 /** 노드들을 <br>마다 잘라 줄별로 */
@@ -110,7 +131,7 @@ export function textOn(hex: string): string {
 export function bubbleProcessor(getOpt: () => BubbleOptions | null) {
 	return (el: HTMLElement, ctx: MarkdownPostProcessorContext) => {
 		const opt = getOpt();
-		if (!opt) return;
+		if (!opt || !opt.inScope(ctx.sourcePath)) return;
 		const p = el.querySelector(":scope > p") as HTMLElement | null;
 		if (!p) return;
 		const info = ctx.getSectionInfo(el);
@@ -164,8 +185,16 @@ export function bubbleProcessor(getOpt: () => BubbleOptions | null) {
 			// 상대 말은 화자가 바뀔 때만 이름을 위에 붙임 (카톡처럼). 빈 줄로 끊긴 여러 줄 메시지의 뒷부분은 이름 없이
 			if (!mine && c.kind === "start" && c.speaker && prevSpeaker(chat, i) !== c.speaker) row.createDiv({ cls: "chimaera-msg-name", text: c.speaker });
 			else row.addClass("is-follow");
-			bubble = row.createDiv({ cls: "chimaera-bubble" });
+			// 빈 줄로 나뉜 문단은 옵시디언이 따로 그림 → 앞 조각에 붙여 한 말풍선처럼 보이게
+			if (c.kind === "cont") row.addClass("is-joined", "is-join-top");
+			bubble = row.createDiv({ cls: "chimaera-bubble", attr: { "data-msg": String(msgStart(chat, i)) } });
 			bubble.append(span);
+		}
+		// 이 구간의 마지막 말풍선이 다음 문단으로 이어지면 아래쪽을 열어 둠
+		const last = box.lastElementChild as HTMLElement | null;
+		if (last?.hasClass("chimaera-msg") && continuesAfter(chat, info.lineEnd)) {
+			last.addClass("is-joined", "is-join-bottom");
+			box.addClass("is-continued");
 		}
 		p.replaceWith(box);
 	};
