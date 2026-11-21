@@ -1,0 +1,9 @@
+{
+  "id": "chimaera",
+  "name": "Chimaera",
+  "version": "1.3.0",
+  "minAppVersion": "1.4.0",
+  "description": "인물 백링크, 폴더 인덱스, 카톡 대화 일별·월별·년별 저장",
+  "author": "",
+  "isDesktopOnly": false
+}
