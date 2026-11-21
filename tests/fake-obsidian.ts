@@ -5,7 +5,7 @@ import { parse as yamlParse } from "yaml";
 export const parseYaml = (s: string) => yamlParse(s);
 export const log: string[] = [];
 export class TAbstractFile { path = ""; name = ""; parent: TFolder | null = null; vault!: Vault; }
-export class TFile extends TAbstractFile { basename = ""; extension = ""; }
+export class TFile extends TAbstractFile { basename = ""; extension = ""; stat = { ctime: 0, mtime: 0, size: 0 }; }
 export class TFolder extends TAbstractFile { get children(): TAbstractFile[] { return this.vault.childrenOf(this.path); } }
 export function normalizePath(p: string) { return p.replace(/\\/g, "/").replace(/\/+/g, "/").replace(/^\/|\/$/g, "") || "/"; }
 export class Notice { constructor(m: any) { if (typeof m === "string") log.push("[알림] " + m); else log.push("[진행 알림 열림]"); } hide() { log.push("[진행 알림 닫힘]"); } setMessage() { return this; } }
@@ -31,7 +31,7 @@ export class Vault {
     const st = fs.statSync(abs); const f = st.isDirectory() ? new TFolder() : new TFile();
     f.vault = this; f.path = rel; f.name = path.basename(rel);
     const pr = path.dirname(rel); if (rel) { const pf = new TFolder(); pf.vault = this; pf.path = pr === "." ? "/" : pr; pf.name = path.basename(pf.path); f.parent = pf; }
-    if (f instanceof TFile) { f.extension = path.extname(rel).slice(1); f.basename = path.basename(rel, "." + f.extension); }
+    if (f instanceof TFile) { (f as any).stat = { ctime: st.birthtimeMs, mtime: st.mtimeMs, size: st.size }; f.extension = path.extname(rel).slice(1); f.basename = path.basename(rel, "." + f.extension); }
     return f;
   }
   childrenOf(rel: string) { const abs = path.join(this.root, rel); return fs.readdirSync(abs).map(n => this.mk(rel ? rel + "/" + n : n)!); }
@@ -47,7 +47,7 @@ export class Vault {
   async process(f: TFile, fn: (s: string) => string) { const o = await this.read(f); const n = fn(o); if (n !== o) await this.modify(f, n); return n; }
   on() { return {}; }
 }
-export class App { vault: Vault; metadataCache: any; fileManager: any; workspace: any = { on() { return {}; } };
+export class App { vault: Vault; metadataCache: any; fileManager: any; workspace: any = { on() { return {}; }, getLeavesOfType() { return []; } };
   constructor(root: string) { this.vault = new Vault(root);
     const vault = this.vault;
     this.metadataCache = {
@@ -59,6 +59,7 @@ export class App { vault: Vault; metadataCache: any; fileManager: any; workspace
     this.fileManager = { trashFile: async (f: TFile) => { fs.rmSync(path.join(root, f.path)); log.push("휴지통 " + f.path); } }; } }
 export class Plugin { manifest = { id: "chimaera" }; data: any = null; constructor(public app: App) {}
   async loadData() { return this.data; } async saveData(d: any) { this.data = JSON.parse(JSON.stringify(d)); }
-  addSettingTab() {} addRibbonIcon() {} registerEvent() {} addCommand() {} }
+  addSettingTab() {} addRibbonIcon() {} registerEvent() {} addCommand() {} registerView() {} registerMarkdownPostProcessor() {} }
 export class PluginSettingTab {}
+export class ItemView { constructor(public leaf: any) {} } export class MarkdownView {} export class WorkspaceLeaf {}
 export function addIcon(..._a: any[]) {} export class Modal {} export class Setting {} export class Menu {}

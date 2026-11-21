@@ -1,0 +1,172 @@
+// 말풍선 보기: 읽기 모드에서 카톡 노트를 채팅창처럼 그림. 파일은 안 건드림
+//
+// 옵시디언이 그린 문단(<p>)을 줄바꿈(<br>)마다 잘라 줄 단위로 나누고, 줄마다 chat.ts로 읽은 결과대로 말풍선에 옮겨 담음.
+// 옵시디언이 만든 노드를 그대로 옮기니 본문 안 링크도 그대로 눌림.
+import type { MarkdownPostProcessorContext } from "obsidian";
+import { ChatLine, parseChat } from "./chat";
+import { P_COUNT, P_DAYS } from "./marks";
+
+export interface BubbleOptions {
+	myName: string;
+	mineColor: string; // 비면 테마 기본색
+	otherColor: string;
+	known: ReadonlySet<string>;
+	names: ReadonlySet<string>; // 설정의 '이름' 목록 (비면 키메라가 판단)
+}
+
+interface Parsed {
+	key: string;
+	chat: ChatLine[];
+}
+
+const cache = new Map<string, Parsed>(); // 문서마다 (docId) 마지막으로 읽은 결과
+
+/** 키메라 카톡 노트인지 (속성 또는 1.0.0 옛 주석) */
+function isKakao(ctx: MarkdownPostProcessorContext, text: string): boolean {
+	const fm = ctx.frontmatter;
+	if (fm && (typeof fm[P_COUNT] === "number" || Array.isArray(fm[P_DAYS]))) return true;
+	return /<!--chimaera-count:\d+-->/.test(text);
+}
+
+function parsedFor(ctx: MarkdownPostProcessorContext, text: string, opt: BubbleOptions): ChatLine[] {
+	const key = `${opt.known.size}:${[...opt.names].join("|")}:${text}`;
+	const hit = cache.get(ctx.docId);
+	if (hit && hit.key === key) return hit.chat;
+	// 속성 칸은 빈 줄로 바꿔 줄 번호를 맞춤
+	const lines = text.split("\n");
+	if (lines[0]?.replace(/\r$/, "") === "---") {
+		const end = lines.findIndex((l, i) => i > 0 && l.replace(/\r$/, "") === "---");
+		if (end > 0) for (let i = 0; i <= end; i++) lines[i] = "";
+	}
+	const chat = parseChat(lines, opt.known, opt.names);
+	if (cache.size > 30) cache.clear();
+	cache.set(ctx.docId, { key, chat });
+	return chat;
+}
+
+/** 이 줄 앞쪽에서 가장 가까운 메시지의 화자 (날짜 라벨을 넘어가면 null) */
+function prevSpeaker(chat: ChatLine[], i: number): string | null {
+	for (let j = i - 1; j >= 0; j--) {
+		const c = chat[j];
+		if (c.kind === "start") return c.speaker;
+		if (c.kind === "day" || c.kind === "month" || c.kind === "plain" || c.kind === "links") return null;
+	}
+	return null;
+}
+
+/** 노드들을 <br>마다 잘라 줄별로 */
+function splitByBr(p: HTMLElement): Node[][] {
+	const groups: Node[][] = [[]];
+	for (const n of Array.from(p.childNodes)) {
+		if (n.nodeName === "BR") groups.push([]);
+		else groups[groups.length - 1].push(n);
+	}
+	// <br> 뒤에 붙는 줄바꿈 글자 떼기
+	for (const g of groups) {
+		const first = g[0];
+		if (first && first.nodeType === Node.TEXT_NODE) first.textContent = (first.textContent ?? "").replace(/^\n/, "");
+	}
+	return groups;
+}
+
+/** 앞에서 보이는 글자 n개를 떼어 냄 (이름: 부분). 링크로 바뀐 이름도 통째로 빠짐 */
+function dropLeading(nodes: Node[], n: number): Node[] {
+	const out: Node[] = [];
+	let left = n;
+	for (const node of nodes) {
+		if (left <= 0) {
+			out.push(node);
+			continue;
+		}
+		const len = (node.textContent ?? "").length;
+		if (len <= left) {
+			left -= len;
+			continue;
+		}
+		if (node.nodeType === Node.TEXT_NODE) {
+			node.textContent = (node.textContent ?? "").slice(left);
+			left = 0;
+			out.push(node);
+			continue;
+		}
+		// 요소 안에서 갈림 (드묾): 안쪽에서 떼어 냄
+		const kids = dropLeading(Array.from(node.childNodes), left);
+		(node as HTMLElement).replaceChildren(...kids);
+		left = 0;
+		out.push(node);
+	}
+	return out;
+}
+
+/** 배경색에 맞는 글자색 */
+export function textOn(hex: string): string {
+	const m = /^#?([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec(hex.trim());
+	if (!m) return "";
+	const [r, g, b] = [m[1], m[2], m[3]].map((x) => parseInt(x, 16) / 255);
+	const lum = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+	return lum > 0.55 ? "#1e1e1e" : "#ffffff";
+}
+
+export function bubbleProcessor(getOpt: () => BubbleOptions | null) {
+	return (el: HTMLElement, ctx: MarkdownPostProcessorContext) => {
+		const opt = getOpt();
+		if (!opt) return;
+		const p = el.querySelector(":scope > p") as HTMLElement | null;
+		if (!p) return;
+		const info = ctx.getSectionInfo(el);
+		if (!info) return;
+		if (!isKakao(ctx, info.text)) return;
+		const chat = parsedFor(ctx, info.text, opt);
+		const count = info.lineEnd - info.lineStart + 1;
+		// 화자 줄이 하나도 없는 구간('이름 표시'를 끄고 저장한 카톡 등)은 원래 화면 그대로
+		const section = chat.slice(info.lineStart, info.lineStart + count);
+		if (!section.some((c) => c.kind === "start" || c.kind === "cont")) return;
+		const groups = splitByBr(p);
+		// 줄 수가 안 맞으면(엄격한 줄바꿈 설정 등) 글자만으로 그림
+		const plainText = groups.length !== count;
+
+		const box = createDiv({ cls: "chimaera-chat" });
+		if (opt.mineColor) {
+			box.style.setProperty("--chimaera-mine-bg", opt.mineColor);
+			box.style.setProperty("--chimaera-mine-fg", textOn(opt.mineColor));
+		}
+		if (opt.otherColor) {
+			box.style.setProperty("--chimaera-other-bg", opt.otherColor);
+			box.style.setProperty("--chimaera-other-fg", textOn(opt.otherColor));
+		}
+
+		let bubble: HTMLElement | null = null;
+		for (let k = 0; k < count; k++) {
+			const i = info.lineStart + k;
+			const c = chat[i];
+			if (!c) continue;
+			let nodes: Node[] = plainText ? [document.createTextNode(c.text)] : groups[k] ?? [];
+			if (c.kind === "day" || c.kind === "month") {
+				bubble = null;
+				box.createDiv({ cls: `chimaera-chat-${c.kind}`, text: c.text, attr: { "data-line": String(i) } });
+				continue;
+			}
+			if (c.kind === "plain" || c.kind === "links" || c.kind === "blank") {
+				bubble = null;
+				const d = box.createDiv({ cls: "chimaera-chat-plain", attr: { "data-line": String(i) } });
+				d.append(...nodes);
+				continue;
+			}
+			if (c.kind === "start" && !plainText) nodes = dropLeading(nodes, c.nameLen);
+			const span = createSpan({ cls: "chimaera-line", attr: { "data-line": String(i) } });
+			span.append(...nodes);
+			if (c.kind === "cont" && bubble) {
+				bubble.append(createEl("br"), span);
+				continue;
+			}
+			const mine = !!opt.myName && c.speaker === opt.myName;
+			const row = box.createDiv({ cls: `chimaera-msg ${mine ? "is-mine" : "is-other"}` });
+			// 상대 말은 화자가 바뀔 때만 이름을 위에 붙임 (카톡처럼). 빈 줄로 끊긴 여러 줄 메시지의 뒷부분은 이름 없이
+			if (!mine && c.kind === "start" && c.speaker && prevSpeaker(chat, i) !== c.speaker) row.createDiv({ cls: "chimaera-msg-name", text: c.speaker });
+			else row.addClass("is-follow");
+			bubble = row.createDiv({ cls: "chimaera-bubble" });
+			bubble.append(span);
+		}
+		p.replaceWith(box);
+	};
+}

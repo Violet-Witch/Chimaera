@@ -1,0 +1,279 @@
+// 키메라 검색 창 (오른쪽 사이드바). 카톡 메시지 검색처럼: 찾을 말 + 폴더·화자·기간 → 최근 것부터
+import { ItemView, WorkspaceLeaf } from "obsidian";
+import type { ViewStateResult } from "obsidian";
+import { inputDate } from "./chat";
+import { Hit, NO_SPEAKER } from "./search";
+import type Chimaera from "./main";
+
+export const SEARCH_VIEW = "chimaera-search";
+
+interface SearchState {
+	query: string;
+	speaker: string;
+	from: string; // YYYY-MM-DD (달력 입력값)
+	to: string;
+	open: boolean; // 조건 칸 펼침
+	scroll: number;
+	shown: number;
+}
+
+const PAGE = 200;
+
+export class ChimaeraSearchView extends ItemView {
+	private st: SearchState = { query: "", speaker: "", from: "", to: "", open: false, scroll: 0, shown: PAGE };
+	private hits: Hit[] = [];
+	private needle = "";
+	private inputEl!: HTMLInputElement;
+	private condEl!: HTMLDetailsElement;
+	private summaryEl!: HTMLElement;
+	private speakerEl!: HTMLSelectElement;
+	private fromEl!: HTMLInputElement;
+	private toEl!: HTMLInputElement;
+	private countEl!: HTMLElement;
+	private listEl!: HTMLElement;
+	private expanded = new Set<string>();
+	private timer = 0;
+	private saveTimer = 0;
+	private runId = 0;
+	private ready = false;
+
+	constructor(leaf: WorkspaceLeaf, private plugin: Chimaera) {
+		super(leaf);
+	}
+
+	getViewType() {
+		return SEARCH_VIEW;
+	}
+	getDisplayText() {
+		return "키메라 검색";
+	}
+	getIcon() {
+		return "search";
+	}
+
+	getState(): Record<string, unknown> {
+		return { ...super.getState(), ...this.st };
+	}
+
+	async setState(state: unknown, result: ViewStateResult): Promise<void> {
+		const s = (state ?? {}) as Partial<SearchState>;
+		const next: SearchState = { ...this.st };
+		if (typeof s.query === "string") next.query = s.query;
+		if (typeof s.speaker === "string") next.speaker = s.speaker;
+		if (typeof s.from === "string") next.from = s.from;
+		if (typeof s.to === "string") next.to = s.to;
+		if (typeof s.open === "boolean") next.open = s.open;
+		if (typeof s.scroll === "number") next.scroll = s.scroll;
+		if (typeof s.shown === "number") next.shown = s.shown;
+		this.st = next;
+		if (this.ready) {
+			this.syncInputs();
+			await this.run(true);
+		}
+		await super.setState(state, result);
+	}
+
+	focusInput() {
+		window.setTimeout(() => this.inputEl?.focus(), 50);
+	}
+
+	async onOpen() {
+		const root = this.contentEl;
+		root.empty();
+		root.addClass("chimaera-search-view");
+
+		const top = root.createDiv({ cls: "chimaera-sv-top" });
+		this.inputEl = top.createEl("input", { type: "search", cls: "chimaera-sv-input", attr: { placeholder: "찾을 말" } });
+		this.inputEl.addEventListener("input", () => {
+			this.st.query = this.inputEl.value;
+			window.clearTimeout(this.timer);
+			this.timer = window.setTimeout(() => this.run(false), 400);
+		});
+		this.inputEl.addEventListener("keydown", (e) => {
+			if (e.key === "Enter") {
+				window.clearTimeout(this.timer);
+				this.run(false);
+			}
+		});
+
+		this.condEl = top.createEl("details", { cls: "chimaera-sv-cond" });
+		this.summaryEl = this.condEl.createEl("summary");
+		this.condEl.addEventListener("toggle", () => {
+			this.st.open = this.condEl.open;
+			this.app.workspace.requestSaveLayout();
+		});
+
+		const body = this.condEl.createDiv({ cls: "chimaera-sv-cond-body" });
+		body.createDiv({ cls: "chimaera-sv-label", text: "폴더 (안 고르면 볼트 전체)" });
+		const s = this.plugin.settings;
+		this.plugin.folderTree(body, this.expanded, {
+			selected: s.searchFolders,
+			deep: s.searchDeep,
+			off: s.searchOff,
+			onChange: async (sel, deep, off) => {
+				s.searchFolders = sel;
+				s.searchDeep = deep;
+				s.searchOff = off;
+				await this.plugin.saveSettings();
+				this.run(false);
+			},
+		});
+
+		body.createDiv({ cls: "chimaera-sv-label", text: "화자" });
+		this.speakerEl = body.createEl("select", { cls: "dropdown chimaera-sv-speaker" });
+		this.speakerEl.addEventListener("change", () => {
+			this.st.speaker = this.speakerEl.value;
+			this.run(false);
+		});
+
+		body.createDiv({ cls: "chimaera-sv-label", text: "기간" });
+		const dates = body.createDiv({ cls: "chimaera-sv-dates" });
+		this.fromEl = dates.createEl("input", { type: "date" });
+		dates.createSpan({ text: "~" });
+		this.toEl = dates.createEl("input", { type: "date" });
+		const clear = dates.createEl("button", { text: "비우기", cls: "chimaera-sv-clear" });
+		this.fromEl.addEventListener("change", () => {
+			this.st.from = this.fromEl.value;
+			this.run(false);
+		});
+		this.toEl.addEventListener("change", () => {
+			this.st.to = this.toEl.value;
+			this.run(false);
+		});
+		clear.addEventListener("click", () => {
+			this.st.from = "";
+			this.st.to = "";
+			this.syncInputs();
+			this.run(false);
+		});
+
+		this.countEl = root.createDiv({ cls: "chimaera-sv-count" });
+		this.listEl = root.createDiv({ cls: "chimaera-sv-list" });
+		// 스크롤 위치 기억 (사이드바 탭을 옮겼다 와도, 옵시디언을 다시 켜도)
+		root.addEventListener("scroll", () => {
+			if (!this.ready) return;
+			this.st.scroll = root.scrollTop;
+			window.clearTimeout(this.saveTimer);
+			this.saveTimer = window.setTimeout(() => this.app.workspace.requestSaveLayout(), 500);
+		});
+
+		this.fillSpeakers();
+		this.syncInputs();
+		await this.plugin.chatIndex.load();
+		this.fillSpeakers();
+		this.ready = true;
+		await this.run(true);
+	}
+
+	/** 노트가 바뀌었을 때 화자 목록 다시 (검색은 사용자가 다시 할 때만) */
+	private fillSpeakers() {
+		const sel = this.speakerEl;
+		sel.empty();
+		sel.createEl("option", { value: "", text: "전체 (화자 있는 줄)" });
+		sel.createEl("option", { value: NO_SPEAKER, text: "없음 (화자 없는 줄까지 전부)" });
+		const names = this.plugin.chatIndex.speakers;
+		for (const n of names) sel.createEl("option", { value: n, text: n });
+		if (this.st.speaker && this.st.speaker !== NO_SPEAKER && !names.includes(this.st.speaker))
+			sel.createEl("option", { value: this.st.speaker, text: this.st.speaker });
+		sel.value = this.st.speaker;
+	}
+
+	private syncInputs() {
+		this.inputEl.value = this.st.query;
+		this.condEl.open = this.st.open;
+		this.speakerEl.value = this.st.speaker;
+		this.fromEl.value = this.st.from;
+		this.toEl.value = this.st.to;
+		this.updateSummary();
+	}
+
+	private updateSummary() {
+		const s = this.plugin.settings;
+		const parts: string[] = [];
+		const nf = new Set([...s.searchFolders, ...s.searchDeep]).size;
+		parts.push(nf ? `폴더 ${nf}개` : "볼트 전체");
+		parts.push(this.st.speaker === "" ? "화자 전체" : this.st.speaker === NO_SPEAKER ? "화자 없는 줄까지" : this.st.speaker);
+		if (this.st.from || this.st.to) parts.push(`${inputDate(this.st.from) || "처음"} ~ ${inputDate(this.st.to) || "끝"}`);
+		this.summaryEl.setText("조건: " + parts.join(" · "));
+	}
+
+	/** restore: 저장해 둔 스크롤·보인 개수를 되살림 */
+	private async run(restore: boolean) {
+		const id = ++this.runId;
+		this.updateSummary();
+		this.app.workspace.requestSaveLayout();
+		const q = this.st.query.trim();
+		if (!q) {
+			this.hits = [];
+			this.countEl.setText("");
+			this.listEl.empty();
+			return;
+		}
+		const hits = await this.plugin.chatIndex.search({
+			text: q,
+			speaker: this.st.speaker,
+			from: inputDate(this.st.from),
+			to: inputDate(this.st.to),
+			inScope: (f) => this.plugin.inSearchScope(f),
+		});
+		if (id !== this.runId) return; // 그새 새로 찾음
+		this.hits = hits;
+		this.needle = q;
+		if (!restore) {
+			this.st.shown = PAGE;
+			this.st.scroll = 0;
+		}
+		this.render();
+		this.contentEl.scrollTop = restore ? this.st.scroll : 0;
+	}
+
+	private render() {
+		this.listEl.empty();
+		this.countEl.setText(this.hits.length ? `${this.hits.length}개` : "찾은 줄이 없습니다.");
+		const shown = Math.min(this.st.shown, this.hits.length);
+		for (let i = 0; i < shown; i++) this.item(this.hits[i]);
+		if (shown < this.hits.length) {
+			const more = this.listEl.createEl("button", { cls: "chimaera-sv-more", text: `더 보기 (${this.hits.length - shown}개 남음)` });
+			more.addEventListener("click", () => {
+				const top = this.contentEl.scrollTop;
+				this.st.shown += PAGE;
+				this.render();
+				this.contentEl.scrollTop = top;
+			});
+		}
+	}
+
+	private item(h: Hit) {
+		const el = this.listEl.createDiv({ cls: "chimaera-sv-item" });
+		const meta = el.createDiv({ cls: "chimaera-sv-meta" });
+		meta.createSpan({ cls: "chimaera-sv-who", text: h.speaker ?? "화자 없음" });
+		meta.createSpan({ cls: "chimaera-sv-date", text: h.date });
+		meta.createSpan({ cls: "chimaera-sv-file", text: h.basename, attr: { title: h.path } });
+		highlight(el.createDiv({ cls: "chimaera-sv-preview" }), h.text, this.needle);
+		el.addEventListener("click", () => this.plugin.jumpTo(h, this.needle));
+	}
+
+	async onClose() {
+		this.contentEl.empty();
+	}
+}
+
+/** 찾은 말을 칠한 미리보기. 긴 줄은 처음 찾은 곳 근처만 */
+function highlight(el: HTMLElement, text: string, needle: string) {
+	const low = text.toLowerCase();
+	const n = needle.toLowerCase();
+	const first = low.indexOf(n);
+	const start = first > 40 ? first - 30 : 0;
+	const shown = text.slice(start, start + 300);
+	const lowShown = low.slice(start, start + 300);
+	if (start > 0) el.appendText("…");
+	let at = 0;
+	let i: number;
+	while (n && (i = lowShown.indexOf(n, at)) !== -1) {
+		el.appendText(shown.slice(at, i));
+		el.createEl("mark", { text: shown.slice(i, i + n.length) });
+		at = i + n.length;
+	}
+	el.appendText(shown.slice(at));
+	if (start + 300 < text.length) el.appendText("…");
+}
