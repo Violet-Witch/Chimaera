@@ -12,6 +12,7 @@ export const P_DAYS = "chimaera-days"; // 월별·년별 카톡 파일: ["2024.0
 export const P_LINKS = "chimaera-links"; // 맨 아래 줄 방식: 그 줄에 있는 링크 속 글자들 ["보라", "인물/민영|민영"]
 export const P_INLINE = "chimaera-inline"; // 제자리 방식: 건 링크 기록. 기록 하나가 JSON 글자 하나
 export const P_INDEX = "chimaera-index"; // 키메라가 만든 인덱스 파일
+export const P_ROOM = "chimaera-room"; // 채팅방 노트(2.2.0): 방 이름들과 저장 설정 (rooms.ts)
 
 // ── 속성 칸 읽고 쓰기 ─────────────────────────────────
 

@@ -1,6 +1,7 @@
 // 카톡 내보내기 텍스트 읽기
 // 지원 양식: 안드로이드 한국어·영어, 아이폰 한국어, 윈도우 PC 한국어·영어
-import { P_COUNT, P_DAYS, asList, asNumber, migrate, readProps, setProps, splitFrontmatter, tailStart } from "./marks";
+import { P_COUNT, P_DAYS, asList, asNumber, isKakaoFile, migrate, readProps, setProps, splitFrontmatter, tailStart } from "./marks";
+import { GAP, NBSP, blockIdNumber, isGapLine, makeBlockId, parseChat, splitBlockId } from "./chat";
 
 export interface KakaoMessage {
 	year: number;
@@ -257,23 +258,49 @@ export function groupByDay(messages: KakaoMessage[]): DayBlock[] {
 	return [...days.values()].sort((a, b) => a.key.localeCompare(b.key));
 }
 
-export function renderLines(msgs: KakaoMessage[], opt: FormatOptions): string[] {
+/**
+ * 메시지 하나 → 줄들 (옵시디언 블록 하나).
+ * 메시지 안 빈 줄은 ZWNJ 줄로(블록이 안 끊기게, chat.ts GAP), 마지막 줄 끝에 블록 ID.
+ */
+export function renderMessage(msg: KakaoMessage, opt: FormatOptions, id: string): string[] {
+	const name = opt.nameMap.get(msg.sender) ?? msg.sender;
+	const text = opt.showNames ? `${escapeMarkdown(name)}: ${escapeMarkdown(msg.content, false)}` : escapeMarkdown(msg.content);
+	const lines = text.split("\n").map((l) => (l.trim() === "" ? GAP : l));
+	// 이름 없이 저장할 때 들여 쓴 첫 줄이 코드 블록이 되지 않게
+	lines[0] = lines[0].replace(/^[ \t]+/, (m) => NBSP.repeat(m.length));
+	lines[lines.length - 1] += ` ^${id}`;
+	return lines;
+}
+
+/**
+ * 그날 메시지들 → 줄들. 메시지 사이에 빈 줄. from: 이 순번(0부터)부터 (이어 붙일 때)
+ * 블록 ID 순번은 저장할 사람 필터로 빠진 메시지까지 센 원본 순번 → 덮어써도 같은 메시지는 같은 ID
+ */
+export function renderLines(b: DayBlock, opt: FormatOptions, from = 0): string[] {
 	const out: string[] = [];
-	for (const msg of msgs) {
-		if (opt.speakers.size > 0 && !opt.speakers.has(msg.sender)) continue;
-		const name = opt.nameMap.get(msg.sender) ?? msg.sender;
-		out.push(
-			opt.showNames ? `${escapeMarkdown(name)}: ${escapeMarkdown(msg.content, false)}` : escapeMarkdown(msg.content)
-		);
-	}
+	const date = dayKey(b.year, b.month, b.day);
+	b.msgs.forEach((msg, i) => {
+		if (i < from) return;
+		if (opt.speakers.size > 0 && !opt.speakers.has(msg.sender)) return;
+		if (out.length) out.push("");
+		out.push(...renderMessage(msg, opt, makeBlockId(date, i + 1)));
+	});
 	return out;
+}
+
+/** lines의 at 자리에 메시지 줄들을 끼움 (앞뒤 글과 빈 줄로 떼어서) */
+function spliceBlocks(lines: string[], at: number, add: string[]) {
+	if (!add.length) return;
+	const lead = at > 0 && lines[at - 1].trim() !== "" ? [""] : [];
+	const trail = at < lines.length && lines[at].trim() !== "" ? [""] : [];
+	lines.splice(at, 0, ...lead, ...add, ...trail);
 }
 
 // ── 일별 파일 ─────────────────────────────────────────
 
 /** 새 일별 파일 내용. 거르고 남은 줄이 없으면 null */
 export function buildDayFile(b: DayBlock, opt: FormatOptions): string | null {
-	const lines = renderLines(b.msgs, opt);
+	const lines = renderLines(b, opt);
 	if (lines.length === 0) return null;
 	return setProps(lines.join("\n") + "\n", { [P_COUNT]: b.msgs.length });
 }
@@ -295,7 +322,7 @@ export function mergeDayFile(cur: string, b: DayBlock, opt: FormatOptions): { te
 	const lines = body.replace(/\s+$/, "").split("\n");
 	if (lines.length === 1 && lines[0] === "") lines.pop();
 	// 백링크가 붙인 맨 아래 줄이 있으면 그 위에
-	lines.splice(backOverBlank(lines, tailStart(lines, props)), 0, ...renderLines(b.msgs.slice(have), opt));
+	spliceBlocks(lines, backOverBlank(lines, tailStart(lines, props)), renderLines(b, opt, have));
 	return { text: setProps(fm + lines.join("\n") + "\n", { [P_COUNT]: b.msgs.length }), extended: true };
 }
 
@@ -330,9 +357,9 @@ function backOverBlank(lines: string[], pos: number): number {
 }
 
 function dayBlockLines(b: DayBlock, opt: FormatOptions): string[] | null {
-	const lines = renderLines(b.msgs, opt);
+	const lines = renderLines(b, opt);
 	if (lines.length === 0) return null;
-	return [dayLabel(b.year, b.month, b.day), ...lines];
+	return [dayLabel(b.year, b.month, b.day), "", ...lines];
 }
 
 export function buildPeriodFile(blocks: DayBlock[], opt: FormatOptions, unit: "month" | "year"): string | null {
@@ -378,9 +405,7 @@ export function mergePeriodFile(
 				skipped++;
 				continue;
 			}
-			const add = renderLines(b.msgs.slice(existing.count), opt);
-			const at = backOverBlank(lines, nextLabelAfter(existing.line));
-			lines.splice(at, 0, ...add);
+			spliceBlocks(lines, backOverBlank(lines, nextLabelAfter(existing.line)), renderLines(b, opt, existing.count));
 			counts.set(b.key, b.msgs.length);
 			extended++;
 			continue;
@@ -425,6 +450,116 @@ export function mergePeriodFile(
 	const days = [...counts].sort(([a], [b]) => a.localeCompare(b)).map(([k, n]) => `${k}=${n}`);
 	const text = setProps(fm + bodyText, { [P_DAYS]: days.length ? days : undefined });
 	return { text: text === cur ? null : text, added, extended, skipped };
+}
+
+// ── 옛 카톡 노트 → 메시지 단위 블록 (2.2.0) ──────────────
+
+/**
+ * 2.1까지 저장한 카톡 노트(메시지가 빈 줄 없이 이어짐)를 메시지 하나 = 블록 하나로 바꾼 글.
+ * 메시지 사이에 빈 줄, 메시지 안 빈 줄은 ZWNJ 줄, 마지막 줄 끝에 블록 ID.
+ * 2.2.0 시험판이 NBSP로 저장한 빈 줄 자리도 ZWNJ로 바꿈(옵시디언이 NBSP 줄에서 블록을 끊어서).
+ * 메시지 나누기는 말풍선 보기와 같은 규칙(chat.ts parseChat). 이름 없이 저장된 날은 나눌 수 없어서 그대로.
+ * 이미 ID가 있는 메시지는 그대로. 줄 글자(직접 고친 것, 제자리 백링크)는 안 바꿈. 맨 아래 링크 줄도 그대로.
+ * 옛 노트는 거른 메시지 수를 몰라서 ID 순번은 노트에 적힌 순서. 바꿀 게 없으면 받은 글 그대로.
+ * fileDate: 일별 노트의 날짜 YYYY.MM.DD (제목에서). 모르면 null
+ */
+export function toBlocks(
+	text: string,
+	fileDate: string | null,
+	known: ReadonlySet<string> = new Set(),
+	names: ReadonlySet<string> = new Set()
+): string {
+	const base = migrate(text);
+	if (!isKakaoFile(base)) return text;
+	const { fm, body } = splitFrontmatter(base);
+	const props = readProps(base);
+	const lines = body.replace(/\s+$/, "").split("\n").map((l) => l.replace(/\r$/, ""));
+	const end = tailStart(lines, props);
+	const head = lines.slice(0, end);
+	const tail = lines.slice(end);
+	const chat = parseChat(head, known, names);
+	const used = new Set(chat.map((c) => c.id).filter((x): x is string => !!x));
+
+	const out: string[] = [];
+	const sep = () => {
+		if (out.length && out[out.length - 1] !== "") out.push("");
+	};
+	let date = fileDate;
+	let n = 0; // 그날 메시지 순번
+	let last: "msg" | "day" | "month" | "other" | null = null;
+	for (let i = 0; i < chat.length; i++) {
+		const c = chat[i];
+		if (c.kind === "day") {
+			if (last !== "month") sep();
+			out.push(head[i]);
+			date = c.date;
+			n = 0;
+			last = "day";
+			continue;
+		}
+		if (c.kind === "month") {
+			sep();
+			out.push(head[i]);
+			last = "month";
+			continue;
+		}
+		if (c.kind === "start") {
+			const msg = [head[i]];
+			let hasId = c.id !== null;
+			let j = i + 1;
+			while (j < chat.length) {
+				const k = chat[j].kind;
+				if (k === "cont") {
+					// 메시지 안 빈 줄 자리는 ZWNJ로 (시험판 NBSP 줄 바꾸기)
+					const sp = splitBlockId(head[j]);
+					msg.push(isGapLine(sp.text) ? GAP + (sp.id ? ` ^${sp.id}` : "") : head[j]);
+					hasId ||= chat[j].id !== null;
+					j++;
+					continue;
+				}
+				if (k === "blank") {
+					// 빈 줄 뒤에 같은 메시지가 이어지면 메시지 안 빈 줄 → ZWNJ
+					let t = j;
+					while (t < chat.length && chat[t].kind === "blank") t++;
+					if (t < chat.length && chat[t].kind === "cont") {
+						while (j < t) (msg.push(GAP), j++);
+						continue;
+					}
+				}
+				break;
+			}
+			n++;
+			if (hasId) {
+				for (let x = i; x < j; x++) {
+					const num = chat[x].id ? blockIdNumber(chat[x].id!) : null;
+					if (num !== null) n = Math.max(n, num);
+				}
+			} else {
+				let id = makeBlockId(date, n);
+				while (used.has(id)) id = makeBlockId(date, ++n);
+				used.add(id);
+				msg[msg.length - 1] += ` ^${id}`;
+			}
+			sep();
+			out.push(...msg);
+			last = "msg";
+			i = j - 1;
+			continue;
+		}
+		if (c.kind === "blank") {
+			sep();
+			continue;
+		}
+		// 이름 없이 저장된 줄, 링크 줄 등: 메시지 블록에 붙지 않게만
+		if (last === "msg") sep();
+		out.push(head[i]);
+		last = "other";
+	}
+	while (out.length && out[out.length - 1].trim() === "") out.pop();
+	if (tail.length) out.push(...(out.length ? [""] : []), ...tail);
+	const next = out.join("\n");
+	if (next === lines.join("\n")) return base;
+	return fm + next + "\n";
 }
 
 /** pos(다음 구역 시작) 앞에 빈 줄 하나 띄우고 끼우기 */

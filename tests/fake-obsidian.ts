@@ -14,6 +14,8 @@ const stub: any = () => ({ setText() {}, addEventListener() {}, disabled: false,
 (globalThis as any).window = { setTimeout: (f: any, ms: number) => setTimeout(f, ms), clearTimeout };
 function parseFm(text: string): any {
   const m = /^---\n([\s\S]*?)\n---/.exec(text); if (!m) return undefined;
+  // 진짜 옵시디언처럼 YAML로 읽음 (chimaera-count 같은 이름, JSON 값까지). 못 읽으면 아래 간이 해석
+  try { const y = yamlParse(m[1]); if (y && typeof y === "object" && !Array.isArray(y)) return y; } catch { /* 아래로 */ }
   const o: any = {}; let key = "";
   for (const line of m[1].split("\n")) {
     const kv = /^(\w+):\s*(.*)$/.exec(line);
@@ -48,6 +50,9 @@ export class Vault {
   on() { return {}; }
 }
 export class App { vault: Vault; metadataCache: any; fileManager: any; workspace: any = { on() { return {}; }, getLeavesOfType() { return []; } };
+  local: Record<string, unknown> = {}; // 옵시디언 볼트별 localStorage 흉내 (기기마다, 동기화 안 됨)
+  loadLocalStorage(k: string) { return this.local[k] ?? null; }
+  saveLocalStorage(k: string, v: unknown) { if (v === null || v === undefined) delete this.local[k]; else this.local[k] = v; }
   constructor(root: string) { this.vault = new Vault(root);
     const vault = this.vault;
     this.metadataCache = {

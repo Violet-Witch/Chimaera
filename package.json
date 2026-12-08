@@ -1,12 +1,13 @@
 {
   "name": "chimaera",
-  "version": "2.1.2",
+  "version": "2.2.0",
   "private": true,
   "description": "옵시디언 플러그인 키메라: 백링크, 폴더 인덱스, 카톡 대화 저장",
   "scripts": {
     "build": "esbuild src/main.ts --bundle --format=cjs --platform=browser --target=es2020 --external:obsidian --outfile=main.js",
     "check": "tsc -p .",
-    "test": "esbuild tests/run.ts --bundle --platform=node --outfile=tests/.out.js --log-level=error --alias:obsidian=./tests/fake-obsidian.ts && node tests/.out.js"
+    "test": "esbuild tests/run.ts --bundle --platform=node --outfile=tests/.out.js --log-level=error --alias:obsidian=./tests/fake-obsidian.ts && node tests/.out.js",
+    "version": "node version-bump.mjs"
   },
   "devDependencies": {
     "@types/node": "^22.0.0",

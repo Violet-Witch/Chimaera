@@ -1,0 +1,58 @@
+# manifest.json의 version이 바뀐 커밋이 main에 올라오면
+# 테스트·빌드 후 같은 이름의 태그와 릴리즈를 만들어요.
+# (태그는 옵시디언·BRAT 규칙대로 v 없이 2.2.0 같은 모양)
+name: Release
+
+on:
+  push:
+    branches: [main]
+    paths: [manifest.json]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: manifest 버전 읽기
+        id: ver
+        run: |
+          V=$(node -p "require('./manifest.json').version")
+          echo "version=$V" >> "$GITHUB_OUTPUT"
+          if git ls-remote --exit-code --tags origin "refs/tags/$V" >/dev/null; then
+            echo "태그 $V 가 이미 있어요. 릴리즈를 건너뛰어요."
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "exists=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: actions/setup-node@v4
+        if: steps.ver.outputs.exists == 'false'
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: 설치·테스트·타입체크·빌드
+        if: steps.ver.outputs.exists == 'false'
+        run: |
+          npm ci
+          npm test
+          npm run check
+          npm run build
+
+      - name: 릴리즈 만들기
+        if: steps.ver.outputs.exists == 'false'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          V: ${{ steps.ver.outputs.version }}
+        run: |
+          files="main.js manifest.json"
+          [ -f styles.css ] && files="$files styles.css"
+          gh release create "$V" $files \
+            --target "$GITHUB_SHA" \
+            --title "$V" \
+            --generate-notes
