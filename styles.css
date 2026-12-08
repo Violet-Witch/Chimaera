@@ -314,6 +314,29 @@
   margin-top: var(--size-4-3);
   cursor: pointer;
 }
+/* 2.2.0 채팅방 노트('키메라 채팅방.md')는 파일 탐색기에서 가림. 노트 이름은 src/rooms.ts ROOM_NOTE와 같아야 함
+   설정 '파일 탐색기에서 채팅방 노트 숨기기'(기기마다, 기본 켬)를 켜면 body에 chimaera-hide-rooms가 붙음 */
+body.chimaera-hide-rooms .nav-file:has(> .nav-file-title[data-path$="/키메라 채팅방.md"]),
+body.chimaera-hide-rooms .nav-file:has(> .nav-file-title[data-path="키메라 채팅방.md"]),
+body.chimaera-hide-rooms .nav-file-title[data-path$="/키메라 채팅방.md"],
+body.chimaera-hide-rooms .nav-file-title[data-path="키메라 채팅방.md"] {
+  display: none;
+}
+.chimaera-room-box {
+  margin: 0 0 var(--size-4-4) var(--size-4-4);
+  padding-left: var(--size-4-3);
+  border-left: 2px solid var(--background-modifier-border);
+}
+/* 2.2.0 메시지 단위 블록: 메시지마다 따로 그려지므로 문단 여백 대신 말풍선 사이 간격만 */
+.chimaera-chat.is-block {
+  margin-bottom: 4px;
+}
+/* 모바일: 말풍선을 길게 누르면 글자 선택 대신 키메라 메뉴 */
+body.is-mobile .chimaera-bubble {
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+}
 /* 빈 줄로 나뉜 긴 메시지: 문단 조각들을 한 말풍선처럼 붙임 */
 .chimaera-chat.is-continued {
   margin-bottom: 0;

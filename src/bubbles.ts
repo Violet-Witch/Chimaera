@@ -3,7 +3,7 @@
 // 옵시디언이 그린 문단(<p>)을 줄바꿈(<br>)마다 잘라 줄 단위로 나누고, 줄마다 chat.ts로 읽은 결과대로 말풍선에 옮겨 담음.
 // 옵시디언이 만든 노드를 그대로 옮기니 본문 안 링크도 그대로 눌림.
 import type { MarkdownPostProcessorContext } from "obsidian";
-import { ChatLine, parseChat } from "./chat";
+import { ChatLine, messageBlockId, parseChat } from "./chat";
 import { P_COUNT, P_DAYS } from "./marks";
 
 export interface BubbleOptions {
@@ -13,6 +13,8 @@ export interface BubbleOptions {
 	known: ReadonlySet<string>;
 	names: ReadonlySet<string>; // 설정의 '이름' 목록 (비면 키메라가 판단)
 	inScope: (path: string) => boolean; // 말풍선을 보여 줄 폴더 안인지
+	// 말풍선 우클릭·길게 누르기 (2.2.0). id: 그 메시지의 블록 ID (옛 노트면 null)
+	onMenu?: (x: number, y: number, id: string | null, sourcePath: string) => void;
 }
 
 interface Parsed {
@@ -119,6 +121,45 @@ function dropLeading(nodes: Node[], n: number): Node[] {
 	return out;
 }
 
+/** 우클릭(PC)·길게 누르기(모바일)로 메뉴 열기. 안드로이드는 길게 누르면 contextmenu도 와서 한 번만 열리게 */
+function attachMenu(el: HTMLElement, open: (x: number, y: number) => void) {
+	let last = 0;
+	const fire = (x: number, y: number) => {
+		const now = Date.now();
+		if (now - last < 800) return;
+		last = now;
+		open(x, y);
+	};
+	el.addEventListener("contextmenu", (e) => {
+		e.preventDefault();
+		e.stopPropagation();
+		fire(e.clientX, e.clientY);
+	});
+	let timer = 0;
+	let sx = 0;
+	let sy = 0;
+	const cancel = () => {
+		if (timer) window.clearTimeout(timer);
+		timer = 0;
+	};
+	el.addEventListener("touchstart", (e) => {
+		cancel();
+		if (e.touches.length !== 1) return;
+		sx = e.touches[0].clientX;
+		sy = e.touches[0].clientY;
+		timer = window.setTimeout(() => {
+			timer = 0;
+			fire(sx, sy);
+		}, 500);
+	}, { passive: true });
+	el.addEventListener("touchmove", (e) => {
+		const t = e.touches[0];
+		if (t && (Math.abs(t.clientX - sx) > 10 || Math.abs(t.clientY - sy) > 10)) cancel();
+	}, { passive: true });
+	el.addEventListener("touchend", cancel);
+	el.addEventListener("touchcancel", cancel);
+}
+
 /** 배경색에 맞는 글자색 */
 export function textOn(hex: string): string {
 	const m = /^#?([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec(hex.trim());
@@ -139,14 +180,19 @@ export function bubbleProcessor(getOpt: () => BubbleOptions | null) {
 		if (!isKakao(ctx, info.text)) return;
 		const chat = parsedFor(ctx, info.text, opt);
 		const count = info.lineEnd - info.lineStart + 1;
-		// 화자 줄이 하나도 없는 구간('이름 표시'를 끄고 저장한 카톡 등)은 원래 화면 그대로
+		// 화자 줄이 하나도 없는 구간('이름 표시'를 끄고 저장한 카톡 등)은 원래 화면 그대로.
+		// 2.2.0 모양은 날짜 라벨이 따로 문단이라, 라벨만 있는 구간도 노트에 말풍선이 있으면 그림
 		const section = chat.slice(info.lineStart, info.lineStart + count);
-		if (!section.some((c) => c.kind === "start" || c.kind === "cont")) return;
+		const isMsg = (c: ChatLine) => c.kind === "start" || c.kind === "cont";
+		const labelsOnly = section.every((c) => c.kind === "day" || c.kind === "month" || c.kind === "blank") && section.some((c) => c.kind !== "blank");
+		if (!section.some(isMsg) && !(labelsOnly && chat.some(isMsg))) return;
 		const groups = splitByBr(p);
 		// 줄 수가 안 맞으면(엄격한 줄바꿈 설정 등) 글자만으로 그림
 		const plainText = groups.length !== count;
 
 		const box = createDiv({ cls: "chimaera-chat" });
+		// 메시지 하나짜리 구간(2.2.0 블록)·라벨만 있는 구간은 문단 여백 대신 말풍선 사이 간격만
+		if (labelsOnly || section.every((c) => isMsg(c) || c.kind === "blank")) box.addClass("is-block");
 		if (opt.mineColor) {
 			box.style.setProperty("--chimaera-mine-bg", opt.mineColor);
 			box.style.setProperty("--chimaera-mine-fg", textOn(opt.mineColor));
@@ -187,7 +233,11 @@ export function bubbleProcessor(getOpt: () => BubbleOptions | null) {
 			else row.addClass("is-follow");
 			// 빈 줄로 나뉜 문단은 옵시디언이 따로 그림 → 앞 조각에 붙여 한 말풍선처럼 보이게
 			if (c.kind === "cont") row.addClass("is-joined", "is-join-top");
-			bubble = row.createDiv({ cls: "chimaera-bubble", attr: { "data-msg": String(msgStart(chat, i)) } });
+			const start = msgStart(chat, i);
+			const id = messageBlockId(chat, start);
+			bubble = row.createDiv({ cls: "chimaera-bubble", attr: { "data-msg": String(start), ...(id ? { "data-block": id } : {}) } });
+			const onMenu = opt.onMenu;
+			if (onMenu) attachMenu(bubble, (x, y) => onMenu(x, y, id, ctx.sourcePath));
 			bubble.append(span);
 		}
 		// 이 구간의 마지막 말풍선이 다음 문단으로 이어지면 아래쪽을 열어 둠

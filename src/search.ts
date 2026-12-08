@@ -4,6 +4,7 @@
 import type { App, TFile } from "obsidian";
 import { countNames, parseChat, stampDate, titleDate, visible } from "./chat";
 import { isKakaoFile, splitFrontmatter } from "./marks";
+import { ROOM_NOTE } from "./rooms";
 
 /** 찾는 단위 하나 (말풍선 하나 또는 줄 하나) */
 export interface Unit {
@@ -31,7 +32,7 @@ export interface Query {
 	inScope: (file: TFile) => boolean;
 }
 
-export const norm = (s: string) => s.toLowerCase().replace(/\s+/g, "");
+export const norm = (s: string) => s.toLowerCase().replace(/[\s\u200C]+/g, ""); // \u200C: 메시지 안 빈 줄 자리
 
 /** 찾을 말 → 낱말들 (비교용) */
 export function tokens(q: string): string[] {
@@ -152,7 +153,7 @@ export class ChatIndex {
 		if (!toks.length) return [];
 		const out: Hit[] = [];
 		for (const f of this.app.vault.getMarkdownFiles()) {
-			if (!q.inScope(f)) continue;
+			if (!q.inScope(f) || f.basename === ROOM_NOTE) continue; // 채팅방 노트는 안 찾음
 			const c = this.files.get(f.path);
 			if (!c || (!c.kakao && !q.others)) continue;
 			if (!toks.every((t) => c.norm.includes(t))) continue;

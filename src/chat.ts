@@ -7,6 +7,10 @@
 //   [24.01]             ← 년별 파일의 달 라벨
 //   [[보라]] [[달]]      ← 백링크 맨 아래 줄
 // 제자리 백링크는 이름 자리도 [[인물/보라|보라]]: 처럼 바꿔 놓을 수 있음
+//
+// 2.2.0부터는 메시지 하나가 옵시디언 블록 하나 (책갈피용):
+//   메시지 사이에 빈 줄, 메시지 마지막 줄 끝에 블록 ID " ^k240105-003",
+//   메시지 안의 빈 줄은 ZWNJ(\u200C, 폭 없는 글자)만 있는 줄로 저장해서 블록이 끊기지 않게 함
 
 export type ChatKind = "start" | "cont" | "day" | "month" | "links" | "blank" | "plain";
 
@@ -16,6 +20,7 @@ export interface ChatLine {
 	text: string; // 보이는 글자 (이름 뗀 내용, 이스케이프 푼 것)
 	nameLen: number; // 보이는 글자 기준 "이름: " 길이 (start만, 화면에서 떼어 낼 때 씀)
 	date: string | null; // 라벨에서 읽은 날짜 YYYY.MM.DD (월별·년별), 없으면 null
+	id: string | null; // 이 줄 끝에 붙은 블록 ID (^ 뺀 것), 없으면 null
 }
 
 const DAY_LABEL = /^\[(\d{2})\.(\d{1,2})\.(\d{1,2})\]\s*(?:<!--chimaera-count:\d+-->)?\s*$/;
@@ -25,6 +30,56 @@ const OLD_COMMENT = /^<!--chimaera-[^>]*-->$|^<!--char-links-->$/;
 const NAME_LINE = /^(.+?): (.*)$|^(.+?):$/;
 
 const pad = (n: number) => String(n).padStart(2, "0");
+
+// ── 블록 (2.2.0) ──────────────────────────────────────
+
+/**
+ * 메시지 안 빈 줄 자리에 넣는 글자: ZWNJ(\u200C, 폭 없는 비결합자).
+ * 옵시디언 읽기 모드·블록 판단은 JS trim(=\s)으로 빈 줄을 가려서 NBSP(\u00A0) 줄은 빈 줄로 보고 문단을 끊음.
+ * ZWNJ는 \s가 아니라 문단이 안 끊기고, 편집기도 빨간 점(특수 문자 표시)으로 그리지 않음(\u200B는 그림).
+ */
+export const GAP = "\u200C";
+export const NBSP = "\u00A0"; // 이름 없이 저장할 때 들여 쓴 첫 줄의 공백 자리에만 씀
+const GAP_CHARS = /[\u200C\u00A0]/; // 2.2.0 시험판은 NBSP로 저장했음 → 같이 읽음
+// 카톡 글자 속 ^는 \^로 이스케이프되므로, 줄 끝의 " ^글자"는 늘 블록 ID
+const BLOCK_ID = /[ \t]\^([A-Za-z0-9-]+)$/;
+
+/** 줄 끝 블록 ID 떼기 */
+export function splitBlockId(line: string): { text: string; id: string | null } {
+	const m = BLOCK_ID.exec(line);
+	return m ? { text: line.slice(0, m.index), id: m[1] } : { text: line, id: null };
+}
+
+/** 메시지 안 빈 줄 자리 (ZWNJ 또는 시험판의 NBSP만 있는 줄) */
+export const isGapLine = (line: string) => GAP_CHARS.test(line) && line.replace(/\u200C/g, "").trim() === "";
+
+/** 키메라가 붙이는 블록 ID: 날짜 + 그날 원본 메시지 순번 (1부터). 날짜를 모르면 k-003 */
+export function makeBlockId(date: string | null, n: number): string {
+	const num = String(n).padStart(3, "0");
+	const m = date ? /^\d{2}(\d{2})\.(\d{2})\.(\d{2})$/.exec(date) : null;
+	return m ? `k${m[1]}${m[2]}${m[3]}-${num}` : `k-${num}`;
+}
+
+/** makeBlockId로 만든 ID의 순번. 아니면 null */
+export function blockIdNumber(id: string): number | null {
+	const m = /^k(?:\d{6})?-(\d+)$/.exec(id);
+	return m ? +m[1] : null;
+}
+
+/** chat[start]에서 시작하는 메시지의 블록 ID (마지막 것). 없으면 null */
+export function messageBlockId(chat: ChatLine[], start: number): string | null {
+	let id = chat[start]?.id ?? null;
+	for (let j = start + 1; j < chat.length; j++) {
+		const k = chat[j].kind;
+		if (k === "cont") {
+			id = chat[j].id ?? id;
+			continue;
+		}
+		if (k === "blank") continue; // 옛 모양: 빈 줄 뒤 이어지는 줄까지 한 메시지
+		break;
+	}
+	return id;
+}
 
 /** 마크다운 이스케이프 풀기 (kakao.ts escapeMarkdown 반대) */
 export function unescapeMd(s: string): string {
@@ -51,11 +106,43 @@ export function namePrefix(line: string): { raw: string; rest: string } | null {
 	return { raw, rest: m[2] ?? "" };
 }
 
-/** 본문 줄들에서 이름 후보가 몇 번 나오는지 (보이는 이름 기준) */
+/**
+ * 2.2.0 블록 메시지의 안쪽 줄(첫 줄 말고)인지, 줄마다.
+ * 빈 줄 없이 이어진 덩어리(메시지 안 빈 줄 자리 포함)의 마지막 줄에만 키메라 블록 ID가 있으면 그 덩어리는 메시지 하나.
+ * 그래서 안쪽 줄이 "엄마: (말)"처럼 이름 모양이어도 새 메시지가 아님 (인용한 대사 보호).
+ * ID가 없는 덩어리(2.1까지의 모양)는 전부 false → 예전처럼 이름 판단.
+ */
+export function blockInner(lines: string[]): boolean[] {
+	const inner = lines.map(() => false);
+	const blank = (l: string) => l.trim() === "" && !isGapLine(l);
+	let i = 0;
+	while (i < lines.length) {
+		if (blank(lines[i])) {
+			i++;
+			continue;
+		}
+		let j = i;
+		while (j < lines.length && !blank(lines[j])) j++;
+		const ours: number[] = [];
+		for (let k = i; k < j; k++) {
+			const id = splitBlockId(lines[k].replace(/\r$/, "")).id;
+			if (id && blockIdNumber(id) !== null) ours.push(k);
+		}
+		const first = lines[i].replace(/\r$/, "");
+		const label = DAY_LABEL.test(first) || MONTH_LABEL.test(first);
+		if (!label && ours.length === 1 && ours[0] === j - 1) for (let k = i + 1; k < j; k++) inner[k] = true;
+		i = j;
+	}
+	return inner;
+}
+
+/** 본문 줄들에서 이름 후보가 몇 번 나오는지 (보이는 이름 기준). 블록 메시지 안쪽 줄은 안 셈 */
 export function countNames(lines: string[]): Map<string, number> {
 	const out = new Map<string, number>();
-	for (const l of lines) {
-		const p = namePrefix(l);
+	const inner = blockInner(lines);
+	for (let i = 0; i < lines.length; i++) {
+		if (inner[i]) continue;
+		const p = namePrefix(splitBlockId(lines[i].replace(/\r$/, "")).text);
 		if (p) {
 			const n = visible(p.raw);
 			out.set(n, (out.get(n) ?? 0) + 1);
@@ -83,9 +170,20 @@ export function parseChat(lines: string[], known: ReadonlySet<string> = new Set(
 	let label: string | null = null;
 	let inMessage = false;
 	let block: "unknown" | "named" | "nameless" = "unknown";
-	for (const raw of lines) {
-		const line = raw.replace(/\r$/, "");
-		const base = { speaker: null as string | null, text: "", nameLen: 0, date: label };
+	const inner = blockInner(lines);
+	for (let idx = 0; idx < lines.length; idx++) {
+		const { text: line, id } = splitBlockId(lines[idx].replace(/\r$/, ""));
+		const base = { speaker: null as string | null, text: "", nameLen: 0, date: label, id };
+		// 메시지 안 빈 줄 자리(ZWNJ 줄): 말풍선 안 빈 줄
+		if (isGapLine(line) && inMessage) {
+			out.push({ ...base, kind: "cont", speaker, text: "" });
+			continue;
+		}
+		// 블록 메시지 안쪽 줄: 이름 모양이어도 이어지는 줄
+		if (inner[idx] && inMessage) {
+			out.push({ ...base, kind: "cont", speaker, text: visible(line) });
+			continue;
+		}
 		if (line.trim() === "") {
 			out.push({ ...base, kind: "blank" });
 			continue;
