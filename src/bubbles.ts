@@ -10,6 +10,7 @@ export interface BubbleOptions {
 	myName: string;
 	mineColor: string; // 비면 테마 기본색
 	otherColor: string;
+	fontScale: number; // 글자 크기, 본문 글자에 대한 % (2.4.0, 100이면 그대로)
 	known: ReadonlySet<string>;
 	names: ReadonlySet<string>; // 설정의 '이름' 목록 (비면 키메라가 판단)
 	inScope: (path: string) => boolean; // 말풍선을 보여 줄 폴더 안인지
@@ -202,6 +203,7 @@ export function bubbleProcessor(getOpt: () => BubbleOptions | null) {
 			box.style.setProperty("--chimaera-other-bg", opt.otherColor);
 			box.style.setProperty("--chimaera-other-fg", textOn(opt.otherColor));
 		}
+		if (opt.fontScale && opt.fontScale !== 100) box.style.fontSize = `${opt.fontScale}%`;
 
 		let bubble: HTMLElement | null = null;
 		for (let k = 0; k < count; k++) {

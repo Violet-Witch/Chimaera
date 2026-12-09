@@ -1,8 +1,8 @@
-# Chimaera 기능 정리 (2.3.2, 코드 기준)
+# Chimaera 기능 정리 (2.4.0, 코드 기준)
 
 `src/` 원본(main.ts, kakao.ts, links.ts, folders.ts, marks.ts, 2.0.0부터 chat.ts, bubbles.ts, search.ts, searchView.ts, 2.2.0부터 rooms.ts, 2.3.0부터 bookmarks.ts)과 styles.css만 읽고 정리했다. 기존 HANDOFF.md·FEATURES.md는 참고하지 않았다.
 
-- id `chimaera`, 버전 2.3.2, minAppVersion 1.4.0, `isDesktopOnly: false`
+- id `chimaera`, 버전 2.4.0, minAppVersion 1.4.0, `isDesktopOnly: false`
 - 화면에 보이는 이름은 '키메라'
 
 ---
@@ -325,6 +325,7 @@
 - **이름**: 체크 목록 + 검색. 후보는 카톡 노트에서 줄 맨 앞 '…: '로 나온 말(나온 줄 수 표시, 많이 나온 순, 체크한 것 먼저, 최대 300개). 체크한 말만 화자로 본다. 카톡을 가져오면 자동으로 체크된다. 아무것도 체크하지 않으면 키메라가 판단(아래).
 - **내 이름**: 드롭다운. 이 이름은 오른쪽, 나머지는 왼쪽. 고르지 않으면 모두 왼쪽.
 - **내 말풍선 색 / 상대 말풍선 색**: 색 고르기 + 되돌리기 버튼. 비면 테마 기본색(내 것 `--interactive-accent`, 상대 `--background-secondary-alt`). 직접 고른 색은 밝기에 맞춰 글자색을 검정/흰색으로.
+- **말풍선 글자 크기** (2.4.0): 슬라이더 70~130%(5씩, 기본 100%) + 100%로 되돌리기 버튼. 본문 글자 크기에 대한 비율로, 말풍선과 그 사이 흐린 글줄에만 적용(`.chimaera-chat`의 font-size). 이름·날짜 칩(UI 글자 크기)과 쓰기 모드는 그대로. 바꾸면 열린 읽기 화면을 바로 다시 그린다.
 - **카톡 노트는 읽기 모드로 열기** (기본 끔): 카톡 노트를 열면 읽기 모드로. 같은 탭에서 같은 노트로 돌아올 때는 사용자가 바꾼 모드 그대로.
 
 ### 줄 읽기 (chat.ts parseChat)
