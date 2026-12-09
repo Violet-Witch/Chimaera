@@ -1532,17 +1532,25 @@ class BookmarkModal extends Modal {
 	private unfit: (() => void) | null = null;
 
 	/**
-	 * 폰 자판에 칸이 가려지지 않게: 창 높이를 자판 뺀 화면(visualViewport)에 맞추고(styles.css),
-	 * 커서가 간 칸을 보이는 곳으로 스크롤. 자판이 다 올라온 뒤에도 한 번 더
+	 * 폰 자판에 칸이 가려지지 않게: 자판이 올라와 있으면 창을 위로 옮기고 높이를 자판 뺀 화면(visualViewport)에 맞춤(styles.css),
+	 * 커서가 간 칸을 보이는 곳으로 스크롤. 자판이 다 올라온 뒤에도 한 번 더.
+	 * 자판이 올라왔는지: 보이는 화면 높이가 그 방향(가로·세로)에서 본 가장 큰 높이보다 120px 넘게 줄었으면.
+	 * (화면 자체를 줄이는 기기든 위에 덮는 기기든 보이는 높이는 줄어듦. 블루투스 자판·자판 내림이면 옵시디언 기본 자리)
 	 */
 	private fitKeyboard() {
 		const vv = window.visualViewport;
+		const tallest: Record<string, number> = {};
 		const reveal = () => {
 			const a = document.activeElement;
 			if (a instanceof HTMLElement && this.modalEl.contains(a)) a.scrollIntoView({ block: "nearest" });
 		};
 		const fit = () => {
 			if (vv) {
+				// 방향은 기기 화면 크기로 (자판 때문에 줄어드는 창 높이로 보면 세로를 가로로 착각할 수 있음)
+				const side = window.screen.width > window.screen.height ? "wide" : "tall";
+				const h = Math.max(vv.height, window.innerHeight);
+				tallest[side] = Math.max(tallest[side] ?? 0, h);
+				this.containerEl.toggleClass("is-keyboard", tallest[side] - vv.height > 120);
 				this.modalEl.style.setProperty("--chimaera-vv-h", `${vv.height}px`);
 				this.modalEl.style.setProperty("--chimaera-vv-top", `${vv.offsetTop}px`);
 			}
@@ -2126,7 +2134,7 @@ class ChimaeraSettingTab extends PluginSettingTab {
 			["link", "백링크"],
 			["index", "인덱스"],
 			["kakao", "카톡"],
-			["bubble", "말풍선·검색"],
+			["bubble", "말풍선·책갈피·검색"],
 			["delete", "삭제"],
 		];
 		if (!tabs.some(([id]) => id === s.settingsTab)) s.settingsTab = "link";
