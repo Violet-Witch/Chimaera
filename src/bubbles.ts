@@ -14,7 +14,8 @@ export interface BubbleOptions {
 	names: ReadonlySet<string>; // 설정의 '이름' 목록 (비면 키메라가 판단)
 	inScope: (path: string) => boolean; // 말풍선을 보여 줄 폴더 안인지
 	// 말풍선 우클릭·길게 누르기 (2.2.0). id: 그 메시지의 블록 ID (옛 노트면 null)
-	onMenu?: (x: number, y: number, id: string | null, sourcePath: string) => void;
+	// text: 그 말풍선 글자 (책갈피 이름 기본값용)
+	onMenu?: (x: number, y: number, id: string | null, sourcePath: string, text: string) => void;
 }
 
 interface Parsed {
@@ -237,7 +238,10 @@ export function bubbleProcessor(getOpt: () => BubbleOptions | null) {
 			const id = messageBlockId(chat, start);
 			bubble = row.createDiv({ cls: "chimaera-bubble", attr: { "data-msg": String(start), ...(id ? { "data-block": id } : {}) } });
 			const onMenu = opt.onMenu;
-			if (onMenu) attachMenu(bubble, (x, y) => onMenu(x, y, id, ctx.sourcePath));
+			if (onMenu) {
+				const el = bubble;
+				attachMenu(el, (x, y) => onMenu(x, y, id, ctx.sourcePath, el.innerText));
+			}
 			bubble.append(span);
 		}
 		// 이 구간의 마지막 말풍선이 다음 문단으로 이어지면 아래쪽을 열어 둠

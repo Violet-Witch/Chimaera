@@ -61,7 +61,8 @@ export class App { vault: Vault; metadataCache: any; fileManager: any; workspace
       fileToLinktext: (f: TFile) => { const same = vault.getMarkdownFiles().filter(x => x.basename === f.basename); return same.length > 1 ? f.path.replace(/\.md$/, "") : f.basename; },
       getFirstLinkpathDest: (lp: string) => vault.getMarkdownFiles().find(x => x.path.replace(/\.md$/, "") === lp) ?? vault.getMarkdownFiles().find(x => x.basename === lp) ?? null,
     };
-    this.fileManager = { trashFile: async (f: TFile) => { fs.rmSync(path.join(root, f.path)); log.push("휴지통 " + f.path); } }; } }
+    this.fileManager = { trashFile: async (f: TFile) => { fs.rmSync(path.join(root, f.path)); log.push("휴지통 " + f.path); },
+      generateMarkdownLink: (f: TFile, _from: string, sub = "", alias = "") => `[[${this.metadataCache.fileToLinktext(f)}${sub}${alias ? "|" + alias : ""}]]` }; } }
 export class Plugin { manifest = { id: "chimaera" }; data: any = null; constructor(public app: App) {}
   async loadData() { return this.data; } async saveData(d: any) { this.data = JSON.parse(JSON.stringify(d)); }
   addSettingTab() {} addRibbonIcon() {} registerEvent() {} addCommand() {} registerView() {} registerMarkdownPostProcessor() {} }
