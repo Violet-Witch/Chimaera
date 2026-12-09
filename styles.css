@@ -360,14 +360,22 @@ body.is-mobile .chimaera-bubble {
 }
 
 /* ── 설정 탭 (2.1.0) */
+/* 2.4.1: 한 줄로 고정 (넘치면 옆으로 밀어서 봄, 스크롤바는 숨김). 폰에서는 간격·글자를 줄여 대개 한 줄에 다 들어감 */
 .chimaera-tabs {
   display: flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  scrollbar-width: none;
   gap: var(--size-4-1);
   border-bottom: 1px solid var(--background-modifier-border);
   margin-bottom: var(--size-4-3);
 }
+.chimaera-tabs::-webkit-scrollbar {
+  display: none;
+}
 .chimaera-tab {
+  flex-shrink: 0;
+  white-space: nowrap;
   background: transparent !important;
   box-shadow: none !important;
   border: none;
@@ -376,6 +384,13 @@ body.is-mobile .chimaera-bubble {
   padding: var(--size-4-2) var(--size-4-3);
   color: var(--text-muted);
   cursor: pointer;
+}
+body.is-phone .chimaera-tabs {
+  gap: 0;
+}
+body.is-phone .chimaera-tab {
+  padding: var(--size-4-2) var(--size-4-2);
+  font-size: var(--font-ui-small);
 }
 .chimaera-tab:hover {
   color: var(--text-normal);

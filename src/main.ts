@@ -1535,39 +1535,76 @@ class BookmarkModal extends Modal {
 	private unfit: (() => void) | null = null;
 
 	/**
-	 * 폰 자판에 칸이 가려지지 않게: 자판이 올라와 있으면 창을 위로 옮기고 높이를 자판 뺀 화면(visualViewport)에 맞춤(styles.css),
+	 * 폰 자판에 칸이 가려지지 않게: 자판이 올라와 있으면 창을 위로 옮기고 높이를 자판 뺀 화면에 맞춤(styles.css),
 	 * 커서가 간 칸을 보이는 곳으로 스크롤. 자판이 다 올라온 뒤에도 한 번 더.
-	 * 자판이 올라왔는지: 보이는 화면 높이가 그 방향(가로·세로)에서 본 가장 큰 높이보다 120px 넘게 줄었으면.
-	 * (화면 자체를 줄이는 기기든 위에 덮는 기기든 보이는 높이는 줄어듦. 블루투스 자판·자판 내림이면 옵시디언 기본 자리)
+	 *
+	 * 자판이 올라왔는지는 셋 중 하나라도 맞으면 (2.4.1):
+	 * - 옵시디언 모바일 앱이 보내는 keyboardWillShow/keyboardWillHide (keyboardHeight 포함).
+	 *   앱은 자판이 올라와도 visualViewport를 안 줄이는 경우가 있어서 2.3.2의 높이 비교만으로는 못 알아챔
+	 * - 폰에서 이 창의 글자 칸에 커서가 있음 (위 이벤트가 안 오는 기기용)
+	 * - 보이는 화면 높이가 그 방향(가로·세로)에서 본 가장 큰 높이보다 120px 넘게 줄었음 (모바일 브라우저처럼 줄여 주는 경우)
+	 * 블루투스 자판이거나 자판을 내리면(이벤트·커서 둘 다 없음) 옵시디언 기본 자리.
 	 */
 	private fitKeyboard() {
 		const vv = window.visualViewport;
 		const tallest: Record<string, number> = {};
+		let kbOpen = false;
+		let kbHeight = 0;
 		const reveal = () => {
 			const a = document.activeElement;
 			if (a instanceof HTMLElement && this.modalEl.contains(a)) a.scrollIntoView({ block: "nearest" });
 		};
+		const typing = () => {
+			const a = document.activeElement;
+			return document.body.hasClass("is-phone") && a instanceof HTMLInputElement && a.type === "text" && this.modalEl.contains(a);
+		};
 		const fit = () => {
+			let seen = window.innerHeight;
+			let shrink = 0;
 			if (vv) {
 				// 방향은 기기 화면 크기로 (자판 때문에 줄어드는 창 높이로 보면 세로를 가로로 착각할 수 있음)
 				const side = window.screen.width > window.screen.height ? "wide" : "tall";
-				const h = Math.max(vv.height, window.innerHeight);
-				tallest[side] = Math.max(tallest[side] ?? 0, h);
-				this.containerEl.toggleClass("is-keyboard", tallest[side] - vv.height > 120);
-				this.modalEl.style.setProperty("--chimaera-vv-h", `${vv.height}px`);
+				tallest[side] = Math.max(tallest[side] ?? 0, vv.height, window.innerHeight);
+				shrink = tallest[side] - vv.height;
+				seen = vv.height;
 				this.modalEl.style.setProperty("--chimaera-vv-top", `${vv.offsetTop}px`);
 			}
+			// 자판 높이를 알고 보이는 높이가 그만큼 안 줄었으면 직접 뺌
+			const room = kbHeight && shrink < kbHeight / 2 ? seen - kbHeight : seen;
+			this.modalEl.style.setProperty("--chimaera-vv-h", `${Math.max(160, room)}px`);
+			this.containerEl.toggleClass("is-keyboard", kbOpen || typing() || shrink > 120);
 			reveal();
 		};
-		const onFocus = () => window.setTimeout(reveal, 350);
+		const onShow = (e: Event) => {
+			kbOpen = true;
+			kbHeight = Number((e as Event & { keyboardHeight?: number }).keyboardHeight) || 0;
+			fit();
+			window.setTimeout(reveal, 350);
+		};
+		const onHide = () => {
+			kbOpen = false;
+			kbHeight = 0;
+			fit();
+		};
+		const onFocus = () => {
+			fit();
+			window.setTimeout(reveal, 350);
+		};
+		const onBlur = () => window.setTimeout(fit, 0); // 커서가 옮겨 간 뒤에 판단
 		vv?.addEventListener("resize", fit);
 		vv?.addEventListener("scroll", fit);
+		window.addEventListener("keyboardWillShow", onShow);
+		window.addEventListener("keyboardWillHide", onHide);
 		this.modalEl.addEventListener("focusin", onFocus);
+		this.modalEl.addEventListener("focusout", onBlur);
 		fit();
 		this.unfit = () => {
 			vv?.removeEventListener("resize", fit);
 			vv?.removeEventListener("scroll", fit);
+			window.removeEventListener("keyboardWillShow", onShow);
+			window.removeEventListener("keyboardWillHide", onHide);
 			this.modalEl.removeEventListener("focusin", onFocus);
+			this.modalEl.removeEventListener("focusout", onBlur);
 		};
 	}
 
@@ -2144,7 +2181,13 @@ class ChimaeraSettingTab extends PluginSettingTab {
 		const bar = containerEl.createDiv({ cls: "chimaera-tabs" });
 		for (const [id, label] of tabs) {
 			const b = bar.createEl("button", { cls: "chimaera-tab", text: label });
-			if (id === s.settingsTab) b.addClass("is-active");
+			if (id === s.settingsTab) {
+				b.addClass("is-active");
+				// 탭 줄이 넘쳐 옆으로 밀리는 화면에서도 고른 탭이 보이게
+				window.requestAnimationFrame(() => {
+					if (b.offsetLeft + b.offsetWidth > bar.clientWidth) bar.scrollLeft = b.offsetLeft + b.offsetWidth - bar.clientWidth;
+				});
+			}
 			b.onclick = async () => {
 				if (s.settingsTab === id) return;
 				s.settingsTab = id;
