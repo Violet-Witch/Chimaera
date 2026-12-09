@@ -590,7 +590,7 @@ export default class Chimaera extends Plugin {
 	/** 그 메시지 블록 링크([[노트#^ID]])를 클립보드에. 링크 모양은 옵시디언 설정(위키링크·경로) 그대로 */
 	async copyBookmark(id: string | null, sourcePath: string) {
 		if (!id) {
-			warn("키메라가 이 말풍선을 물 수 없습니다. (예전 카톡 노트: 설정 > 삭제 탭 맨 아래 '업데이트'를 먼저 눌러 주십시오)");
+			warn("키메라가 이 말풍선을 물 수 없습니다. (예전 카톡 노트: 설정 > 삭제·업데이트 탭의 '업데이트'를 먼저 눌러 주십시오)");
 			return;
 		}
 		const f = this.app.vault.getAbstractFileByPath(sourcePath);
@@ -614,7 +614,7 @@ export default class Chimaera extends Plugin {
 	/** 책갈피에 넣기 창 (2.3.0) */
 	openBookmarkModal(id: string | null, sourcePath: string, text: string) {
 		if (!id) {
-			warn("키메라가 이 말풍선을 물 수 없습니다. (예전 카톡 노트: 설정 > 삭제 탭 맨 아래 '업데이트'를 먼저 눌러 주십시오)");
+			warn("키메라가 이 말풍선을 물 수 없습니다. (예전 카톡 노트: 설정 > 삭제·업데이트 탭의 '업데이트'를 먼저 눌러 주십시오)");
 			return;
 		}
 		new BookmarkModal(this.app, this, id, sourcePath, text).open();
@@ -2204,7 +2204,7 @@ class ChimaeraSettingTab extends PluginSettingTab {
 			["index", "인덱스"],
 			["kakao", "카톡"],
 			["bubble", "말풍선·책갈피·검색"],
-			["delete", "삭제"],
+			["delete", "삭제·업데이트"],
 		];
 		if (!tabs.some(([id]) => id === s.settingsTab)) s.settingsTab = "link";
 		const bar = containerEl.createDiv({ cls: "chimaera-tabs" });
@@ -2232,12 +2232,6 @@ class ChimaeraSettingTab extends PluginSettingTab {
 		else if (s.settingsTab === "kakao") this.kakaoTab(el, save);
 		else if (s.settingsTab === "bubble") this.bubbleTab(el, save);
 		else this.deleteTab(el, save);
-
-		// 모든 탭 맨 아래 (3.0.0)
-		new Setting(containerEl)
-			.setName("사용법")
-			.setDesc("기능마다 쓰는 법이 든 노트를 볼트 맨 위에 만들고 엽니다. 실행 창과 명령 팔레트에서도 만들 수 있습니다.")
-			.addButton((b) => b.setButtonText("사용법 노트 만들기").onClick(() => void pl.makeGuide()));
 	}
 
 	private linkTab(el: HTMLElement, save: () => Promise<void>) {
@@ -2617,6 +2611,12 @@ class ChimaeraSettingTab extends PluginSettingTab {
 			.setName("업데이트")
 			.setDesc("키메라 털갈이 시기(업데이트 이후)에 눌러 주십시오.")
 			.addButton((b) => b.setButtonText("업데이트").onClick(() => pl.runUpdate()));
+
+		// 삭제·업데이트 탭의 업데이트 아래에만 (3.0.1)
+		new Setting(el)
+			.setName("사용법")
+			.setDesc("기능마다 쓰는 법이 든 노트를 볼트 맨 위에 만들고 엽니다. 실행 창과 명령 팔레트에서도 만들 수 있습니다.")
+			.addButton((b) => b.setButtonText("사용법 노트 만들기").onClick(() => void pl.makeGuide()));
 	}
 
 	/** 체크 바꾼 직후 다른 칸(제외 노트 목록 등)도 맞춰 다시 그리기 */
