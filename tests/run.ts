@@ -15,6 +15,8 @@ import { GAP, NBSP, countNames, messageBlockId, parseChat, titleDate, unescapeMd
 import { buildUnits, tokenRegex, tokens } from "../src/search";
 import { guessRoom, readRoom, roomNameOf, roomText } from "../src/rooms";
 import { addBookmarkLine, bookmarkKey, cleanBookmarkName, defaultBookmarkName, sortBookmarks } from "../src/bookmarks";
+import { EXAMPLE_LANG, parseExample } from "../src/example";
+import { guideText } from "../src/guide";
 import * as oldKakao from "./v1.0.0/kakao";
 import * as oldLinks from "./v1.0.0/links";
 
@@ -558,6 +560,29 @@ async function plugin() {
 		check("글자 크기 기본 100%", pl.settings.bubbleFontScale === 100 && pl.bubbleOptions()?.fontScale === 100);
 		pl.settings.bubbleFontScale = 85;
 		check("고른 글자 크기가 말풍선에 넘어감", pl.bubbleOptions()?.fontScale === 85);
+	}
+
+	// ── 사용법 노트·예시 말풍선 (3.0.0)
+	console.log("사용법 노트·예시 말풍선");
+	{
+		const ex = parseExample(["[24.01.05]", "보라: 아침 뭐 먹지", "달: 떡볶이", "맵지 않은 걸로", "", "그냥 줄", "나: 좋아", "[24.01]"].join("\n"));
+		check("예시: 날짜·말풍선·이어지는 줄·빈 줄 끊김·달", JSON.stringify(ex) === JSON.stringify([
+			{ kind: "day", text: "[24.01.05]" },
+			{ kind: "msg", speaker: "보라", lines: ["아침 뭐 먹지"] },
+			{ kind: "msg", speaker: "달", lines: ["떡볶이", "맵지 않은 걸로"] },
+			{ kind: "plain", text: "그냥 줄" },
+			{ kind: "msg", speaker: "나", lines: ["좋아"] },
+			{ kind: "month", text: "[24.01]" },
+		]), JSON.stringify(ex));
+		check("예시: 시간 같은 쌍점은 이름으로 안 봄", parseExample("12:30 출발").every((x) => x.kind === "plain"));
+		const g = guideText();
+		check("사용법 노트에 기능 소제목과 예시 블록", ["## 백링크", "## 인덱스", "## 카톡 가져오기", "## 말풍선 보기", "## 책갈피", "## 검색", "## 삭제와 업데이트"].every((h) => g.includes(h)) && g.includes("```" + EXAMPLE_LANG + "\n"));
+		freshVault();
+		const pl = await plugin();
+		const p1 = await pl.makeGuide();
+		check("볼트 맨 위에 사용법 노트", p1 === "키메라 사용법.md" && rd(p1) === g);
+		wr("키메라 사용법.md", "손으로 고친 글\n");
+		check("같은 이름이 있으면 번호, 있던 노트는 안 덮어씀", (await pl.makeGuide()) === "키메라 사용법 2.md" && rd("키메라 사용법.md") === "손으로 고친 글\n");
 	}
 
 	console.log(failed ? `\n실패 ${failed}개` : "\n전부 통과");

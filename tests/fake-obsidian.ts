@@ -49,7 +49,7 @@ export class Vault {
   async process(f: TFile, fn: (s: string) => string) { const o = await this.read(f); const n = fn(o); if (n !== o) await this.modify(f, n); return n; }
   on() { return {}; }
 }
-export class App { vault: Vault; metadataCache: any; fileManager: any; workspace: any = { on() { return {}; }, getLeavesOfType() { return []; } };
+export class App { vault: Vault; metadataCache: any; fileManager: any; workspace: any = { on() { return {}; }, getLeavesOfType() { return []; }, getLeaf() { return { openFile: async () => {} }; } };
   local: Record<string, unknown> = {}; // 옵시디언 볼트별 localStorage 흉내 (기기마다, 동기화 안 됨)
   loadLocalStorage(k: string) { return this.local[k] ?? null; }
   saveLocalStorage(k: string, v: unknown) { if (v === null || v === undefined) delete this.local[k]; else this.local[k] = v; }
@@ -65,7 +65,7 @@ export class App { vault: Vault; metadataCache: any; fileManager: any; workspace
       generateMarkdownLink: (f: TFile, _from: string, sub = "", alias = "") => `[[${this.metadataCache.fileToLinktext(f)}${sub}${alias ? "|" + alias : ""}]]` }; } }
 export class Plugin { manifest = { id: "chimaera" }; data: any = null; constructor(public app: App) {}
   async loadData() { return this.data; } async saveData(d: any) { this.data = JSON.parse(JSON.stringify(d)); }
-  addSettingTab() {} addRibbonIcon() {} registerEvent() {} addCommand() {} registerView() {} registerMarkdownPostProcessor() {} }
+  addSettingTab() {} addRibbonIcon() {} registerEvent() {} addCommand() {} registerView() {} registerMarkdownPostProcessor() {} registerMarkdownCodeBlockProcessor() {} }
 export class PluginSettingTab {}
 export class ItemView { constructor(public leaf: any) {} } export class MarkdownView {} export class WorkspaceLeaf {}
 export function addIcon(..._a: any[]) {} export class Modal {} export class Setting {} export class Menu {}
