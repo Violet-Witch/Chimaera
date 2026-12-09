@@ -1470,7 +1470,9 @@ class BookmarkModal extends Modal {
 		const s = pl.settings;
 		contentEl.empty();
 		this.modalEl.addClass("chimaera-bookmark-modal");
+		this.containerEl.addClass("chimaera-bookmark-container");
 		this.titleEl.setText("책갈피에 넣기");
+		this.fitKeyboard();
 
 		const fallback = defaultBookmarkName(this.text);
 		let name = "";
@@ -1487,6 +1489,7 @@ class BookmarkModal extends Modal {
 		let picked = cats.includes(s.bookmarkLastCategory) ? s.bookmarkLastCategory : cats[0] ?? NEW_CATEGORY;
 		let fresh = "";
 		let newRow: Setting | null = null;
+		let newInput: HTMLInputElement | null = null;
 		new Setting(contentEl)
 			.setName("분류")
 			.setDesc(`책갈피 폴더(${s.bookmarkFolder || "볼트 맨 바깥"}) 안의 노트입니다. 같은 분류끼리 메시지 시간순으로 모입니다.`)
@@ -1496,11 +1499,13 @@ class BookmarkModal extends Modal {
 				d.setValue(picked).onChange((v) => {
 					picked = v;
 					newRow?.settingEl.toggle(v === NEW_CATEGORY);
+					if (v === NEW_CATEGORY) newInput?.focus();
 				});
 			});
 		newRow = new Setting(contentEl)
 			.setName("새 분류 이름")
 			.addText((t) => {
+				newInput = t.inputEl;
 				t.setPlaceholder("예: 웃긴 말").onChange((v) => (fresh = v));
 				t.inputEl.addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.isComposing) { e.preventDefault(); void submit(); } });
 			});
@@ -1524,7 +1529,40 @@ class BookmarkModal extends Modal {
 			.addButton((b) => b.setButtonText("넣기").setCta().onClick(() => void submit()));
 	}
 
+	private unfit: (() => void) | null = null;
+
+	/**
+	 * 폰 자판에 칸이 가려지지 않게: 창 높이를 자판 뺀 화면(visualViewport)에 맞추고(styles.css),
+	 * 커서가 간 칸을 보이는 곳으로 스크롤. 자판이 다 올라온 뒤에도 한 번 더
+	 */
+	private fitKeyboard() {
+		const vv = window.visualViewport;
+		const reveal = () => {
+			const a = document.activeElement;
+			if (a instanceof HTMLElement && this.modalEl.contains(a)) a.scrollIntoView({ block: "nearest" });
+		};
+		const fit = () => {
+			if (vv) {
+				this.modalEl.style.setProperty("--chimaera-vv-h", `${vv.height}px`);
+				this.modalEl.style.setProperty("--chimaera-vv-top", `${vv.offsetTop}px`);
+			}
+			reveal();
+		};
+		const onFocus = () => window.setTimeout(reveal, 350);
+		vv?.addEventListener("resize", fit);
+		vv?.addEventListener("scroll", fit);
+		this.modalEl.addEventListener("focusin", onFocus);
+		fit();
+		this.unfit = () => {
+			vv?.removeEventListener("resize", fit);
+			vv?.removeEventListener("scroll", fit);
+			this.modalEl.removeEventListener("focusin", onFocus);
+		};
+	}
+
 	onClose() {
+		this.unfit?.();
+		this.unfit = null;
 		this.contentEl.empty();
 	}
 }

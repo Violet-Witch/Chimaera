@@ -405,3 +405,21 @@ body.is-mobile .chimaera-bubble {
 .chimaera-fold-body .chimaera-tree {
   margin: var(--size-4-1) 0 0;
 }
+/* 2.3.0 책갈피에 넣기 창: 폰에서는 아래 시트 대신 위에 띄우고, 높이를 자판 뺀 화면에 맞춤 (자판에 칸이 가려지지 않게) */
+body.is-mobile .modal-container.chimaera-bookmark-container {
+  align-items: flex-start;
+  justify-content: center;
+}
+body.is-mobile .modal-container.chimaera-bookmark-container .modal.chimaera-bookmark-modal {
+  position: relative;
+  inset: auto;
+  height: auto;
+  min-height: 0;
+  margin-top: calc(var(--chimaera-vv-top, 0px) + var(--size-4-2));
+  max-height: calc(var(--chimaera-vv-h, 100dvh) - var(--size-4-4));
+  overflow-y: auto;
+  border-radius: var(--modal-radius, 12px);
+}
+body.is-phone .chimaera-bookmark-modal .setting-item-description {
+  display: none;
+}
