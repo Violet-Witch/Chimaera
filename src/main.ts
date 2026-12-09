@@ -39,6 +39,7 @@ import { Picked, checkFolder, folderIn, inheritedFrom, setDeep, uncheckFolder } 
 import { BubbleOptions, bubbleProcessor } from "./bubbles";
 import { ChatIndex, Hit, tokenRegex, tokens } from "./search";
 import { ChimaeraSearchView, SEARCH_VIEW } from "./searchView";
+import { addBookmarkLine, cleanBookmarkName, defaultBookmarkName, sortBookmarks } from "./bookmarks";
 
 type LinkMode = "bottom" | "inline";
 type Conflict = "skip" | "overwrite";
@@ -94,6 +95,9 @@ interface Settings {
 	searchFolders: string[]; // 키메라 검색: 찾을 폴더 (비면 볼트 전체)
 	searchDeep: string[];
 	searchOff: string[];
+
+	bookmarkFolder: string; // 책갈피 폴더 (2.3.0). 분류마다 노트 하나. 없으면 처음 넣을 때 만듦. 비우면 볼트 맨 바깥
+	bookmarkLastCategory: string; // 마지막으로 넣은 분류 (창을 열면 처음 고른 값)
 }
 
 const DEFAULTS: Settings = {
@@ -146,6 +150,9 @@ const DEFAULTS: Settings = {
 	searchFolders: [],
 	searchDeep: [],
 	searchOff: [],
+
+	bookmarkFolder: "책갈피",
+	bookmarkLastCategory: "",
 };
 
 // 리본 아이콘: 마녀 모자 쓰고 개껌 물고 슈크림 흘리는 사과 (24칸 그림을 100칸으로 키움)
@@ -414,6 +421,18 @@ export default class Chimaera extends Plugin {
 		// 폴더 우클릭 메뉴
 		this.registerEvent(
 			this.app.workspace.on("file-menu", (menu: Menu, file: TAbstractFile) => {
+				// 분류 노트: 파일 탐색기 우클릭, 노트 오른쪽 위 ⋯ 메뉴 (2.3.0)
+				if (file instanceof TFile && this.isBookmarkNote(file)) {
+					menu.addItem((item) =>
+						item.setTitle("책갈피 시간순으로 정렬").setIcon("arrow-down-wide-narrow").onClick(() => void this.sortBookmarkNote(file))
+					);
+					return;
+				}
+				if (file instanceof TFolder && file.path === (this.settings.bookmarkFolder || "/")) {
+					menu.addItem((item) =>
+						item.setTitle("책갈피 모두 시간순으로 정렬").setIcon("arrow-down-wide-narrow").onClick(() => void this.sortAllBookmarks())
+					);
+				}
 				if (!(file instanceof TFolder)) return;
 				menu.addItem((item) =>
 					item.setTitle("이 폴더에 인덱스 만들기").setIcon("list").onClick(() => this.runIndex([file.path]))
@@ -461,6 +480,7 @@ export default class Chimaera extends Plugin {
 					s.bubbleDeep = s.bubbleDeep.map(move);
 					s.bubbleOff = s.bubbleOff.map(move);
 					s.kakaoOutputFolder = move(s.kakaoOutputFolder);
+					s.bookmarkFolder = move(s.bookmarkFolder);
 					for (const r of s.linkRenames) r.path = move(r.path);
 					for (const k of Object.keys(log)) {
 						const nk = move(k);
@@ -500,6 +520,17 @@ export default class Chimaera extends Plugin {
 		this.addCommand({ id: "remove-index", name: "인덱스 지우기", callback: () => this.removeIndex() });
 		this.addCommand({ id: "import-kakao", name: "카톡 파일 가져오기", callback: () => this.pickKakaoFile() });
 		this.addCommand({ id: "open-search", name: "키메라 검색", callback: () => this.openSearch() });
+		this.addCommand({
+			id: "sort-bookmarks",
+			name: "책갈피 시간순으로 정렬",
+			checkCallback: (checking) => {
+				const f = this.app.workspace.getActiveFile();
+				const ok = !!f && this.isBookmarkNote(f);
+				if (ok && !checking) void this.sortBookmarkNote(f);
+				return ok;
+			},
+		});
+		this.addCommand({ id: "sort-all-bookmarks", name: "책갈피 모두 시간순으로 정렬", callback: () => this.sortAllBookmarks() });
 
 		// ── 말풍선 보기·검색 (1.4.0)
 		this.chatIndex = new ChatIndex(this.app, () => new Set(this.settings.chatNames));
@@ -530,15 +561,16 @@ export default class Chimaera extends Plugin {
 			known: this.chatIndex.known,
 			names: new Set(s.chatNames),
 			inScope: (path) => this.inBubbleScope(path),
-			onMenu: (x, y, id, sourcePath) => this.bubbleMenu(x, y, id, sourcePath),
+			onMenu: (x, y, id, sourcePath, text) => this.bubbleMenu(x, y, id, sourcePath, text),
 		};
 	}
 
 	/** 말풍선 우클릭·길게 누르기 메뉴 (2.2.0) */
-	bubbleMenu(x: number, y: number, id: string | null, sourcePath: string) {
+	bubbleMenu(x: number, y: number, id: string | null, sourcePath: string, text = "") {
 		const menu = new Menu();
 		const sel = window.getSelection()?.toString() ?? "";
 		if (sel) menu.addItem((i) => i.setTitle("복사").setIcon("copy").onClick(() => void navigator.clipboard.writeText(sel)));
+		menu.addItem((i) => i.setTitle("책갈피에 넣기").setIcon("bookmark-plus").onClick(() => this.openBookmarkModal(id, sourcePath, text)));
 		menu.addItem((i) => i.setTitle("책갈피 링크 복사").setIcon("bookmark").onClick(() => void this.copyBookmark(id, sourcePath)));
 		menu.showAtPosition({ x, y });
 	}
@@ -554,6 +586,105 @@ export default class Chimaera extends Plugin {
 		const link = this.app.fileManager.generateMarkdownLink(f, "", "#^" + id);
 		await navigator.clipboard.writeText(link);
 		say(`키메라가 책갈피를 물어 왔습니다. (${link} 복사됨)`);
+	}
+
+	/** 책갈피 폴더의 분류 노트들 (이름순) */
+	bookmarkCategories(): string[] {
+		const dir = this.settings.bookmarkFolder;
+		const f = this.app.vault.getAbstractFileByPath(dir || "/");
+		if (!(f instanceof TFolder)) return [];
+		return f.children
+			.filter((c): c is TFile => c instanceof TFile && c.extension === "md")
+			.map((c) => c.basename)
+			.sort((a, b) => a.localeCompare(b, "ko"));
+	}
+
+	/** 책갈피에 넣기 창 (2.3.0) */
+	openBookmarkModal(id: string | null, sourcePath: string, text: string) {
+		if (!id) {
+			warn("키메라가 이 말풍선을 물 수 없습니다. (예전 카톡 노트: 설정 > 삭제 탭 맨 아래 '업데이트'를 먼저 눌러 주십시오)");
+			return;
+		}
+		new BookmarkModal(this.app, this, id, sourcePath, text).open();
+	}
+
+	/**
+	 * 책갈피 폴더의 분류 노트에 그 메시지 링크 한 줄을 시간순 자리에 넣음. 분류 노트·폴더가 없으면 만듦.
+	 * name이 비면 메시지 첫 줄 앞부분. 넣었으면 "added", 이미 있으면 "dup", 분류 이름이 잘못됐으면 "bad"
+	 */
+	async addBookmark(id: string, sourcePath: string, name: string, category: string, text = ""): Promise<"added" | "dup" | "bad"> {
+		const s = this.settings;
+		const cat = category.trim();
+		if (!cat) {
+			warn("키메라가 책갈피를 어디에 묻을지 모릅니다. (분류 이름을 적어 주십시오)");
+			return "bad";
+		}
+		const bad = Chimaera.badNameChars(cat);
+		if (bad.length) {
+			warn(`키메라가 그 이름으로는 책갈피를 묻을 수 없습니다. (분류 이름에 쓸 수 없는 문자: ${bad.join(" ")})`);
+			return "bad";
+		}
+		const src = this.app.vault.getAbstractFileByPath(sourcePath);
+		if (!(src instanceof TFile)) return "bad";
+		const label = cleanBookmarkName(name) || cleanBookmarkName(defaultBookmarkName(text)) || src.basename;
+		const notePath = joinPath(s.bookmarkFolder, `${cat}.md`);
+		const link = this.app.fileManager.generateMarkdownLink(src, notePath, "#^" + id, label);
+		const line = `- ${link}`;
+		if (s.bookmarkFolder) await this.ensureFolder(s.bookmarkFolder);
+		const note = this.app.vault.getAbstractFileByPath(notePath);
+		let added = true;
+		if (note instanceof TFile) {
+			await this.app.vault.process(note, (old) => {
+				const r = addBookmarkLine(old, line);
+				added = r.added;
+				return r.text;
+			});
+		} else {
+			await this.app.vault.create(notePath, line + "\n");
+		}
+		if (s.bookmarkLastCategory !== cat) {
+			s.bookmarkLastCategory = cat;
+			await this.saveSettings();
+		}
+		if (added) say(`키메라가 책갈피를 '${cat}'에 묻어 두었습니다. (${label})`);
+		else say(`키메라가 이미 '${cat}'에 묻어 둔 책갈피입니다. (그대로 둠)`);
+		return added ? "added" : "dup";
+	}
+
+	/** 지금 연 분류 노트의 책갈피 줄을 시간순으로 다시 늘어놓기 */
+	async sortBookmarkNote(f: TFile | null) {
+		if (!f || f.extension !== "md") return;
+		let moved = false;
+		await this.app.vault.process(f, (old) => {
+			const t = sortBookmarks(old);
+			moved = t !== old;
+			return t;
+		});
+		say(moved ? "키메라가 책갈피를 시간순으로 다시 묻었습니다." : "키메라가 옮길 책갈피가 없습니다. (이미 시간순)");
+	}
+
+	/** 책갈피 폴더 바로 안의 노트(= 분류 노트)인지 */
+	isBookmarkNote(f: TFile): boolean {
+		return f.extension === "md" && (f.parent?.path ?? "/") === (this.settings.bookmarkFolder || "/");
+	}
+
+	/** 책갈피 폴더의 분류 노트 전부를 시간순으로 */
+	async sortAllBookmarks() {
+		const dir = this.app.vault.getAbstractFileByPath(this.settings.bookmarkFolder || "/");
+		const notes = dir instanceof TFolder ? dir.children.filter((c): c is TFile => c instanceof TFile && c.extension === "md") : [];
+		if (!notes.length) {
+			say("키메라가 정렬할 책갈피를 찾지 못했습니다. (책갈피 폴더에 분류 노트 없음)");
+			return;
+		}
+		let moved = 0;
+		for (const f of notes) {
+			await this.app.vault.process(f, (old) => {
+				const t = sortBookmarks(old);
+				if (t !== old) moved++;
+				return t;
+			});
+		}
+		say(moved ? `키메라가 책갈피를 시간순으로 다시 묻었습니다. (분류 ${moved}개 정렬)` : "키메라가 옮길 책갈피가 없습니다. (이미 시간순)");
 	}
 
 	/** 말풍선을 보여 줄 폴더 안인지 (아무 폴더도 안 고르면 키메라 카톡 노트 전부) */
@@ -1324,6 +1455,80 @@ class ChimaeraModal extends Modal {
 	}
 }
 
+// ── 책갈피에 넣기 창 (2.3.0) ──────────────────────────
+
+const NEW_CATEGORY = "\u0000new";
+
+class BookmarkModal extends Modal {
+	constructor(app: App, private plugin: Chimaera, private id: string, private sourcePath: string, private text: string) {
+		super(app);
+	}
+
+	onOpen() {
+		const { contentEl } = this;
+		const pl = this.plugin;
+		const s = pl.settings;
+		contentEl.empty();
+		this.modalEl.addClass("chimaera-bookmark-modal");
+		this.titleEl.setText("책갈피에 넣기");
+
+		const fallback = defaultBookmarkName(this.text);
+		let name = "";
+		new Setting(contentEl)
+			.setName("이름")
+			.setDesc("비워 두면 메시지 첫 줄 앞부분이 들어갑니다.")
+			.addText((t) => {
+				t.setPlaceholder(fallback || "책갈피 이름").onChange((v) => (name = v));
+				t.inputEl.addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.isComposing) { e.preventDefault(); void submit(); } });
+				window.setTimeout(() => t.inputEl.focus(), 0);
+			});
+
+		const cats = pl.bookmarkCategories();
+		let picked = cats.includes(s.bookmarkLastCategory) ? s.bookmarkLastCategory : cats[0] ?? NEW_CATEGORY;
+		let fresh = "";
+		let newRow: Setting | null = null;
+		new Setting(contentEl)
+			.setName("분류")
+			.setDesc(`책갈피 폴더(${s.bookmarkFolder || "볼트 맨 바깥"}) 안의 노트입니다. 같은 분류끼리 메시지 시간순으로 모입니다.`)
+			.addDropdown((d) => {
+				for (const c of cats) d.addOption(c, c);
+				d.addOption(NEW_CATEGORY, "새 분류 만들기…");
+				d.setValue(picked).onChange((v) => {
+					picked = v;
+					newRow?.settingEl.toggle(v === NEW_CATEGORY);
+				});
+			});
+		newRow = new Setting(contentEl)
+			.setName("새 분류 이름")
+			.addText((t) => {
+				t.setPlaceholder("예: 웃긴 말").onChange((v) => (fresh = v));
+				t.inputEl.addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.isComposing) { e.preventDefault(); void submit(); } });
+			});
+		newRow.settingEl.toggle(picked === NEW_CATEGORY);
+
+		let busy = false;
+		const submit = async () => {
+			if (busy) return;
+			busy = true;
+			const cat = picked === NEW_CATEGORY ? fresh : picked;
+			const r = await pl.addBookmark(this.id, this.sourcePath, name, cat, this.text).catch((e) => {
+				console.error(e);
+				warn("키메라가 책갈피를 떨어뜨렸습니다. (책갈피 넣기 실패)");
+				return "fail" as const;
+			});
+			busy = false;
+			if (r !== "bad") this.close();
+		};
+		new Setting(contentEl)
+			.addButton((b) => b.setButtonText("그만두기").onClick(() => this.close()))
+			.addButton((b) => b.setButtonText("넣기").setCta().onClick(() => void submit()));
+	}
+
+	onClose() {
+		this.contentEl.empty();
+	}
+}
+
 // ── 파일 목록 창 (링크 없는 글) ───────────────────────
 
 class FileListModal extends Modal {
@@ -1683,6 +1888,7 @@ class ChimaeraSettingTab extends PluginSettingTab {
 	private expandedCheck = new Set<string>();
 	private expandedKakaoDel = new Set<string>();
 	private expandedBubble = new Set<string>();
+	private expandedBookmark = new Set<string>();
 	private noteQuery = "";
 	private nameQuery = "";
 	private openTrees = new Set<string>(); // 펼쳐 둔 폴더 트리
@@ -2216,6 +2422,26 @@ class ChimaeraSettingTab extends PluginSettingTab {
 			.setName("카톡 노트는 읽기 모드로 열기")
 			.setDesc("말풍선을 보여 줄 카톡 노트를 열면 바로 읽기 모드로 엽니다. 고치려면 Ctrl+E로 쓰기 모드로 바꾸면 됩니다.")
 			.addToggle((t) => t.setValue(s.bubbleOpenReading).onChange(async (v) => { s.bubbleOpenReading = v; await save(); }));
+
+		new Setting(el).setName("책갈피").setHeading();
+		el.createEl("p", {
+			cls: "setting-item-description",
+			text: "말풍선을 우클릭(모바일은 길게 누르기)하고 '책갈피에 넣기'를 고르면, 책갈피 폴더 안 분류 노트에 그 메시지 링크가 한 줄 들어갑니다. 같은 분류끼리 메시지 시간순으로 모이고, 노트에서 줄을 옮기면 순서를 직접 바꿀 수 있습니다.",
+		});
+		new Setting(el)
+			.setName("책갈피 폴더")
+			.setDesc(`분류 노트를 넣을 폴더입니다. 아직 없는 폴더면 처음 넣을 때 만듭니다. 지금: ${s.bookmarkFolder || "볼트 맨 바깥"}`);
+		this.tree(el, "bookmark", this.expandedBookmark, {
+			selected: s.bookmarkFolder ? [s.bookmarkFolder] : [],
+			deep: [],
+			off: [],
+			single: "볼트 맨 바깥 (아무 폴더 안도 아님)",
+			onChange: async (sel) => { s.bookmarkFolder = sel[0] ?? ""; await save(); this.refreshSoon(); },
+		});
+		new Setting(el)
+			.setName("시간순으로 정렬")
+			.setDesc("직접 바꾼 순서를 버리고 분류 노트마다 책갈피를 메시지 시간순으로 되돌립니다. 노트 하나만 하려면 그 노트의 ⋯ 메뉴나 파일 탐색기 우클릭에서 '책갈피 시간순으로 정렬'.")
+			.addButton((b) => b.setButtonText("모두 정렬").onClick(() => void pl.sortAllBookmarks()));
 
 		new Setting(el)
 			.setName("검색")

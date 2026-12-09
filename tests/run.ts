@@ -14,6 +14,7 @@ import { migrate, readProps, setProps, splitFrontmatter } from "../src/marks";
 import { GAP, NBSP, countNames, messageBlockId, parseChat, titleDate, unescapeMd, visible } from "../src/chat";
 import { buildUnits, tokenRegex, tokens } from "../src/search";
 import { guessRoom, readRoom, roomNameOf, roomText } from "../src/rooms";
+import { addBookmarkLine, bookmarkKey, cleanBookmarkName, defaultBookmarkName, sortBookmarks } from "../src/bookmarks";
 import * as oldKakao from "./v1.0.0/kakao";
 import * as oldLinks from "./v1.0.0/links";
 
@@ -502,6 +503,56 @@ async function plugin() {
 		const re = tokenRegex(tokens("사과감자 샐러드"))!;
 		check("칠하기 정규식도 띄어쓰기 무시", (("사과 감자 샐러드").match(re) ?? []).join("|") === "사과 감자|샐러드", String(("사과 감자 샐러드").match(re)));
 		check("화자 목록 (많이 나온 순)", JSON.stringify(ix.speakers) === JSON.stringify(["보라", "달"]), JSON.stringify(ix.speakers));
+	}
+
+	// ── 책갈피 폴더 (2.3.0)
+	console.log("책갈피 폴더");
+	{
+		check("이름 기본값은 첫 줄 앞부분", defaultBookmarkName("‌\n오늘 저녁에 떡볶이 먹으러 갈 사람 손 들어\n둘째 줄") === "오늘 저녁에 떡볶이 먹으러 갈 사람…",defaultBookmarkName("오늘 저녁에 떡볶이 먹으러 갈 사람 손 들어"));
+		check("짧으면 그대로", defaultBookmarkName("ㅋㅋ") === "ㅋㅋ");
+		check("이름에서 링크 깨는 글자 뺌", cleanBookmarkName(" [a|b]\nc ") === "ab c");
+		check("시간 값: 날짜 + 순번", bookmarkKey("- [[x#^k240105-003|a]]")! < bookmarkKey("- [[y#^k240105-010|a]]")! && bookmarkKey("- [[y#^k240105-999]]")! < bookmarkKey("- [[x#^k240106-001]]")!);
+		check("날짜 없는 ID는 시간 값 없음", bookmarkKey("- [[x#^k-003]]") === null);
+		const a = "- [[2024.01.05#^k240105-003|아침]]", b = "- [[2024.01.07#^k240107-001|저녁]]", c = "- [[2024.01.06#^k240106-002|점심]]";
+		let t = addBookmarkLine("", b).text;
+		t = addBookmarkLine(t, a).text;
+		t = addBookmarkLine(t, c).text;
+		check("시간순 자리에 들어감", t === [a, c, b].join("\n") + "\n", t);
+		check("같은 메시지는 다시 안 넣음 (이름 달라도)", addBookmarkLine(t, "- [[2024.01.06#^k240106-002|딴 이름]]").added === false);
+		const hand = ["# 웃긴 말", "", b, a, "메모 줄"].join("\n") + "\n";
+		const put = addBookmarkLine(hand, c).text;
+		check("손으로 바꾼 순서는 그대로, 자기보다 늦은 첫 책갈피 위에", put === ["# 웃긴 말", "", c, b, a, "메모 줄"].join("\n") + "\n", put);
+		check("시간 값 없으면 마지막 책갈피 아래", addBookmarkLine(hand, "- [[x#^k-001|옛]]").text.split("\n")[4] === "- [[x#^k-001|옛]]");
+		check("정렬: 책갈피 줄만 시간순, 다른 줄은 제자리", sortBookmarks(["# 웃긴 말", "", b, "메모 줄", a, c].join("\n")) === ["# 웃긴 말", "", a, "메모 줄", c, b].join("\n"));
+
+		freshVault();
+		const pl = await plugin();
+		wr("카톡/2024.01.05.md", "---\nchimaera-count: 3\n---\n보라: 아침 뭐 먹지 ^k240105-001\n\n달: 떡볶이 ^k240105-002\n\n보라: 좋아 ^k240105-003\n");
+		notices();
+		check("분류 이름 비면 안 넣음", (await pl.addBookmark("k240105-002", "카톡/2024.01.05.md", "", " ")) === "bad" && !exists("책갈피"));
+		check("분류 이름에 못 쓰는 글자", (await pl.addBookmark("k240105-002", "카톡/2024.01.05.md", "", "a/b")) === "bad" && notices().pop()?.includes("쓸 수 없는 문자") === true);
+		const r1 = await pl.addBookmark("k240105-003", "카톡/2024.01.05.md", "", "먹을 것", "좋아");
+		check("폴더·분류 노트를 만들고 첫 줄을 이름으로", r1 === "added" && rd("책갈피/먹을 것.md") === "- [[2024.01.05#^k240105-003|좋아]]\n", exists("책갈피/먹을 것.md") ? rd("책갈피/먹을 것.md") : "없음");
+		await pl.addBookmark("k240105-002", "카톡/2024.01.05.md", "떡볶이 제안", "먹을 것", "떡볶이");
+		check("직접 적은 이름, 시간순으로 위에", rd("책갈피/먹을 것.md") === "- [[2024.01.05#^k240105-002|떡볶이 제안]]\n- [[2024.01.05#^k240105-003|좋아]]\n", rd("책갈피/먹을 것.md"));
+		check("같은 메시지 다시 넣으면 그대로", (await pl.addBookmark("k240105-002", "카톡/2024.01.05.md", "", "먹을 것")) === "dup" && notices().pop()?.includes("이미") === true);
+		check("마지막 분류 기억", pl.settings.bookmarkLastCategory === "먹을 것");
+		await pl.addBookmark("k240105-001", "카톡/2024.01.05.md", "", "질문", "아침 뭐 먹지");
+		check("분류마다 노트 따로, 이름순 목록", JSON.stringify(pl.bookmarkCategories()) === JSON.stringify(["먹을 것", "질문"]), JSON.stringify(pl.bookmarkCategories()));
+		pl.settings.bookmarkFolder = "보관/책갈피";
+		await pl.addBookmark("k240105-001", "카톡/2024.01.05.md", "", "질문", "아침 뭐 먹지");
+		check("설정에서 고른 폴더에 (안쪽 폴더까지 만듦)", exists("보관/책갈피/질문.md"));
+		wr("보관/책갈피/섞임.md", "- [[2024.01.05#^k240105-003|c]]\n- [[2024.01.05#^k240105-001|a]]\n");
+		await pl.sortBookmarkNote(pl.app.vault.getAbstractFileByPath("보관/책갈피/섞임.md"));
+		check("정렬 명령은 그 노트를 시간순으로", rd("보관/책갈피/섞임.md") === "- [[2024.01.05#^k240105-001|a]]\n- [[2024.01.05#^k240105-003|c]]\n", rd("보관/책갈피/섞임.md"));
+		check("분류 노트 판정은 책갈피 폴더 바로 안만", pl.isBookmarkNote(pl.app.vault.getAbstractFileByPath("보관/책갈피/섞임.md")) && !pl.isBookmarkNote(pl.app.vault.getAbstractFileByPath("카톡/2024.01.05.md")));
+		wr("보관/책갈피/섞임.md", "- [[2024.01.05#^k240105-003|c]]\n- [[2024.01.05#^k240105-001|a]]\n");
+		wr("보관/책갈피/또.md", "# 메모\n- [[2024.01.05#^k240105-002|b]]\n- [[2024.01.05#^k240105-001|a]]\n");
+		notices();
+		await pl.sortAllBookmarks();
+		check("모두 정렬: 분류 노트 전부", rd("보관/책갈피/섞임.md").startsWith("- [[2024.01.05#^k240105-001") && rd("보관/책갈피/또.md") === "# 메모\n- [[2024.01.05#^k240105-001|a]]\n- [[2024.01.05#^k240105-002|b]]\n" && notices().pop()?.includes("분류 2개") === true, rd("보관/책갈피/또.md"));
+		await pl.sortAllBookmarks();
+		check("다시 누르면 옮길 것 없음", notices().pop()?.includes("이미 시간순") === true);
 	}
 
 	console.log(failed ? `\n실패 ${failed}개` : "\n전부 통과");
