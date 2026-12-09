@@ -40,6 +40,8 @@ import { BubbleOptions, bubbleProcessor } from "./bubbles";
 import { ChatIndex, Hit, tokenRegex, tokens } from "./search";
 import { ChimaeraSearchView, SEARCH_VIEW } from "./searchView";
 import { addBookmarkLine, cleanBookmarkName, defaultBookmarkName, sortBookmarks } from "./bookmarks";
+import { EXAMPLE_LANG, exampleProcessor } from "./example";
+import { GUIDE_NAME, guideText } from "./guide";
 
 type LinkMode = "bottom" | "inline";
 type Conflict = "skip" | "overwrite";
@@ -522,6 +524,7 @@ export default class Chimaera extends Plugin {
 		this.addCommand({ id: "remove-index", name: "인덱스 지우기", callback: () => this.removeIndex() });
 		this.addCommand({ id: "import-kakao", name: "카톡 파일 가져오기", callback: () => this.pickKakaoFile() });
 		this.addCommand({ id: "open-search", name: "키메라 검색", callback: () => this.openSearch() });
+		this.addCommand({ id: "make-guide", name: "사용법 노트 만들기", callback: () => void this.makeGuide() });
 		this.addCommand({
 			id: "sort-bookmarks",
 			name: "책갈피 시간순으로 정렬",
@@ -538,6 +541,12 @@ export default class Chimaera extends Plugin {
 		this.chatIndex = new ChatIndex(this.app, () => new Set(this.settings.chatNames));
 		this.registerView(SEARCH_VIEW, (leaf) => new ChimaeraSearchView(leaf, this));
 		this.registerMarkdownPostProcessor(bubbleProcessor(() => this.bubbleOptions()));
+		// 예시 말풍선 코드블록 (3.0.0). 말풍선 보기를 꺼도 예시는 보임
+		this.registerMarkdownCodeBlockProcessor(EXAMPLE_LANG, exampleProcessor(() => ({
+			myName: this.settings.bubbleMyName,
+			mineColor: this.settings.bubbleMineColor,
+			otherColor: this.settings.bubbleOtherColor,
+		})));
 		this.applyRoomNoteHiding(); // 채팅방 노트 숨기기 (2.2.0, 기기마다)
 		const forget = (f: TAbstractFile) => { if (f instanceof TFile) this.chatIndex.forget(f.path); };
 		this.registerEvent(this.app.vault.on("modify", forget));
@@ -816,6 +825,17 @@ export default class Chimaera extends Plugin {
 
 	closeSettings() {
 		(this.app as any).setting?.close();
+	}
+
+	/** 사용법 노트를 볼트 맨 위에 만들고 읽기 모드로 엶 (같은 이름이 있으면 번호, 있던 노트는 안 덮어씀) (3.0.0) */
+	async makeGuide(): Promise<string> {
+		let path = `${GUIDE_NAME}.md`;
+		for (let n = 2; this.app.vault.getAbstractFileByPath(path); n++) path = `${GUIDE_NAME} ${n}.md`;
+		await this.app.vault.create(path, guideText());
+		const file = this.app.vault.getAbstractFileByPath(path);
+		this.closeSettings();
+		if (file instanceof TFile) await this.app.workspace.getLeaf(true).openFile(file, { state: { mode: "preview" } });
+		return path;
 	}
 
 	allFolders(): string[] {
@@ -1445,6 +1465,10 @@ class ChimaeraModal extends Modal {
 			.setName("검색")
 			.setDesc("오른쪽 사이드바에 검색 창을 엽니다.")
 			.addButton((b) => b.setButtonText("열기").setCta().onClick(run(() => pl.openSearch())));
+		new Setting(contentEl)
+			.setName("사용법")
+			.setDesc("기능마다 쓰는 법이 든 노트를 볼트 맨 위에 만들고 엽니다.")
+			.addButton((b) => b.setButtonText("만들기").onClick(run(() => void pl.makeGuide())));
 		new Setting(contentEl).addButton((b) =>
 			b.setButtonText("설정 열기").onClick(() => {
 				this.close();
@@ -1461,6 +1485,8 @@ class ChimaeraModal extends Modal {
 // ── 책갈피에 넣기 창 (2.3.0) ──────────────────────────
 
 const NEW_CATEGORY = "\u0000new";
+// 옵시디언 앱이 자판 이벤트(keyboardWillShow/Hide)를 보내는 기기인지. 한 번 받으면 그 뒤로는 이벤트만 믿음 (3.0.0)
+let keyboardEventsSeen = false;
 
 class BookmarkModal extends Modal {
 	constructor(app: App, private plugin: Chimaera, private id: string, private sourcePath: string, private text: string) {
@@ -1541,9 +1567,10 @@ class BookmarkModal extends Modal {
 	 * 자판이 올라왔는지는 셋 중 하나라도 맞으면 (2.4.1):
 	 * - 옵시디언 모바일 앱이 보내는 keyboardWillShow/keyboardWillHide (keyboardHeight 포함).
 	 *   앱은 자판이 올라와도 visualViewport를 안 줄이는 경우가 있어서 2.3.2의 높이 비교만으로는 못 알아챔
-	 * - 폰에서 이 창의 글자 칸에 커서가 있음 (위 이벤트가 안 오는 기기용)
+	 * - 폰에서 이 창의 글자 칸에 커서가 있음. 위 이벤트를 아직 한 번도 못 받았을 때만 (이벤트가 안 오는 기기용).
+	 *   자판을 내려도 커서는 칸에 남으므로, 이벤트를 받는 기기에서 이걸 보면 창이 안 내려옴 (2.4.1 버그, 3.0.0에서 고침)
 	 * - 보이는 화면 높이가 그 방향(가로·세로)에서 본 가장 큰 높이보다 120px 넘게 줄었음 (모바일 브라우저처럼 줄여 주는 경우)
-	 * 블루투스 자판이거나 자판을 내리면(이벤트·커서 둘 다 없음) 옵시디언 기본 자리.
+	 * 블루투스 자판이거나 자판을 내리면 옵시디언 기본 자리.
 	 */
 	private fitKeyboard() {
 		const vv = window.visualViewport;
@@ -1572,16 +1599,18 @@ class BookmarkModal extends Modal {
 			// 자판 높이를 알고 보이는 높이가 그만큼 안 줄었으면 직접 뺌
 			const room = kbHeight && shrink < kbHeight / 2 ? seen - kbHeight : seen;
 			this.modalEl.style.setProperty("--chimaera-vv-h", `${Math.max(160, room)}px`);
-			this.containerEl.toggleClass("is-keyboard", kbOpen || typing() || shrink > 120);
+			this.containerEl.toggleClass("is-keyboard", kbOpen || (!keyboardEventsSeen && typing()) || shrink > 120);
 			reveal();
 		};
 		const onShow = (e: Event) => {
+			keyboardEventsSeen = true;
 			kbOpen = true;
 			kbHeight = Number((e as Event & { keyboardHeight?: number }).keyboardHeight) || 0;
 			fit();
 			window.setTimeout(reveal, 350);
 		};
 		const onHide = () => {
+			keyboardEventsSeen = true;
 			kbOpen = false;
 			kbHeight = 0;
 			fit();
@@ -2203,6 +2232,12 @@ class ChimaeraSettingTab extends PluginSettingTab {
 		else if (s.settingsTab === "kakao") this.kakaoTab(el, save);
 		else if (s.settingsTab === "bubble") this.bubbleTab(el, save);
 		else this.deleteTab(el, save);
+
+		// 모든 탭 맨 아래 (3.0.0)
+		new Setting(containerEl)
+			.setName("사용법")
+			.setDesc("기능마다 쓰는 법이 든 노트를 볼트 맨 위에 만들고 엽니다. 실행 창과 명령 팔레트에서도 만들 수 있습니다.")
+			.addButton((b) => b.setButtonText("사용법 노트 만들기").onClick(() => void pl.makeGuide()));
 	}
 
 	private linkTab(el: HTMLElement, save: () => Promise<void>) {

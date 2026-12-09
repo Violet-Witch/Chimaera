@@ -441,3 +441,23 @@ body.is-mobile .modal-container.chimaera-bookmark-container.is-keyboard .modal.c
 body.is-phone .chimaera-bookmark-modal .setting-item-description {
   display: none;
 }
+/* 3.0.0 예시 말풍선 코드블록(```chimaera-chat): 설명 사이에 들어가게 작게 */
+.chimaera-chat.is-example {
+  font-size: 0.85em;
+  gap: 3px;
+  max-width: 420px;
+  margin: var(--size-4-2) 0 var(--size-4-4);
+  padding: var(--size-4-3);
+  border-radius: var(--radius-m);
+  background: var(--background-secondary);
+}
+.chimaera-chat.is-example .chimaera-bubble {
+  padding: 4px 9px;
+}
+.chimaera-chat.is-example .chimaera-msg-name {
+  margin: 4px 0 1px 2px;
+}
+.chimaera-chat.is-example .chimaera-chat-day,
+.chimaera-chat.is-example .chimaera-chat-month {
+  margin: 4px 0 2px;
+}
