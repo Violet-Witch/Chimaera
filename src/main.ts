@@ -89,6 +89,7 @@ interface Settings {
 	bubbleMyName: string; // 오른쪽에 둘 이름
 	bubbleMineColor: string; // 비면 테마 기본색
 	bubbleOtherColor: string;
+	bubbleFontScale: number; // 말풍선 글자 크기, 본문 글자에 대한 % (2.4.0)
 	bubbleOpenReading: boolean; // 카톡 노트를 열면 읽기 모드로
 	chatNames: string[]; // 이름 목록: 이 말만 화자로 봄 (비면 키메라가 판단). 카톡을 가져올 때 그 대화 이름이 자동으로 들어감
 
@@ -144,6 +145,7 @@ const DEFAULTS: Settings = {
 	bubbleMyName: "",
 	bubbleMineColor: "",
 	bubbleOtherColor: "",
+	bubbleFontScale: 100,
 	bubbleOpenReading: false,
 	chatNames: [],
 
@@ -558,6 +560,7 @@ export default class Chimaera extends Plugin {
 			myName: s.bubbleMyName,
 			mineColor: s.bubbleMineColor,
 			otherColor: s.bubbleOtherColor,
+			fontScale: s.bubbleFontScale,
 			known: this.chatIndex.known,
 			names: new Set(s.chatNames),
 			inScope: (path) => this.inBubbleScope(path),
@@ -2464,6 +2467,16 @@ class ChimaeraSettingTab extends PluginSettingTab {
 		};
 		colorSetting("내 말풍선 색", "--interactive-accent", () => s.bubbleMineColor, (v) => (s.bubbleMineColor = v));
 		colorSetting("상대 말풍선 색", "--background-secondary-alt", () => s.bubbleOtherColor, (v) => (s.bubbleOtherColor = v));
+		const sizeDesc = () => `본문 글자 크기에 대한 비율입니다. 말풍선과 그 사이 글줄에만 적용되고, 이름·날짜 칩과 쓰기 모드는 그대로입니다. 지금: ${s.bubbleFontScale}%`;
+		const sizeSetting = new Setting(el).setName("말풍선 글자 크기").setDesc(sizeDesc());
+		sizeSetting.addSlider((sl) =>
+			sl.setLimits(70, 130, 5).setValue(s.bubbleFontScale).setDynamicTooltip().onChange(async (v) => {
+				s.bubbleFontScale = v;
+				sizeSetting.setDesc(sizeDesc());
+				await redraw();
+			})
+		);
+		sizeSetting.addExtraButton((b) => b.setIcon("rotate-ccw").setTooltip("100%로").onClick(async () => { s.bubbleFontScale = 100; await redraw(); this.refreshSoon(); }));
 		new Setting(el)
 			.setName("카톡 노트는 읽기 모드로 열기")
 			.setDesc("말풍선을 보여 줄 카톡 노트를 열면 바로 읽기 모드로 엽니다. 고치려면 Ctrl+E로 쓰기 모드로 바꾸면 됩니다.")

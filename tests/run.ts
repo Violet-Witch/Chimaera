@@ -553,6 +553,11 @@ async function plugin() {
 		check("모두 정렬: 분류 노트 전부", rd("보관/책갈피/섞임.md").startsWith("- [[2024.01.05#^k240105-001") && rd("보관/책갈피/또.md") === "# 메모\n- [[2024.01.05#^k240105-001|a]]\n- [[2024.01.05#^k240105-002|b]]\n" && notices().pop()?.includes("분류 2개") === true, rd("보관/책갈피/또.md"));
 		await pl.sortAllBookmarks();
 		check("다시 누르면 옮길 것 없음", notices().pop()?.includes("이미 시간순") === true);
+
+		// 말풍선 글자 크기 (2.4.0)
+		check("글자 크기 기본 100%", pl.settings.bubbleFontScale === 100 && pl.bubbleOptions()?.fontScale === 100);
+		pl.settings.bubbleFontScale = 85;
+		check("고른 글자 크기가 말풍선에 넘어감", pl.bubbleOptions()?.fontScale === 85);
 	}
 
 	console.log(failed ? `\n실패 ${failed}개` : "\n전부 통과");
