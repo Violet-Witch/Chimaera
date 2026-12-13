@@ -207,12 +207,12 @@ export interface DayBlock {
 export const pad = (n: number) => String(n).padStart(2, "0");
 export const dayKey = (y: number, m: number, d: number) => `${y}.${pad(m)}.${pad(d)}`;
 export const monthKey = (y: number, m: number) => `${y}.${pad(m)}`;
-const monthLabel = (y: number, m: number) => `[${String(y).slice(2)}.${pad(m)}]`;
-const dayLabel = (y: number, m: number, d: number) => `[${String(y).slice(2)}.${pad(m)}.${pad(d)}]`;
+export const monthLabel = (y: number, m: number) => `[${String(y).slice(2)}.${pad(m)}]`;
+export const dayLabel = (y: number, m: number, d: number) => `[${String(y).slice(2)}.${pad(m)}.${pad(d)}]`;
 
 // 그날 원본 메시지가 몇 개 저장됐는지는 속성에 적음 (marks.ts). 본문에는 날짜 라벨만 남음
-const DAY_LABEL_RE = /^\[(\d{2})\.(\d{1,2})\.(\d{1,2})\]\s*$/;
-const MONTH_LABEL_RE = /^\[(\d{2})\.(\d{1,2})\]\s*$/;
+export const DAY_LABEL_RE = /^\[(\d{2})\.(\d{1,2})\.(\d{1,2})\]\s*$/;
+export const MONTH_LABEL_RE = /^\[(\d{2})\.(\d{1,2})\]\s*$/;
 
 // ── 마크다운 이스케이프 ─────────────────────────────────
 // 카톡 글자가 옵시디언 문법(링크·태그·주석·목록 등)으로 읽히지 않게 막음. 주소는 그대로 둠
@@ -487,8 +487,13 @@ export function toBlocks(
 	let date = fileDate;
 	let n = 0; // 그날 메시지 순번
 	let last: "msg" | "day" | "month" | "other" | null = null;
+	let reply: string | null = null; // 답장 링크 줄: 바로 아래 메시지 블록에 붙임
 	for (let i = 0; i < chat.length; i++) {
 		const c = chat[i];
+		if (c.kind === "reply") {
+			reply = head[i];
+			continue;
+		}
 		if (c.kind === "day") {
 			if (last !== "month") sep();
 			out.push(head[i]);
@@ -504,7 +509,8 @@ export function toBlocks(
 			continue;
 		}
 		if (c.kind === "start") {
-			const msg = [head[i]];
+			const msg: string[] = reply !== null ? [reply, head[i]] : [head[i]];
+			reply = null;
 			let hasId = c.id !== null;
 			let j = i + 1;
 			while (j < chat.length) {

@@ -6,17 +6,25 @@ import * as os from "os";
 import * as path from "path";
 import { App, log } from "obsidian";
 import Chimaera from "../src/main";
-import { checkFolder, folderIn, setDeep, uncheckFolder } from "../src/folders";
+import { checkFolder, folderIn, keepFolders, outside, setDeep, uncheckFolder } from "../src/folders";
 import { applyInline, removeAll, renameInRecords } from "../src/links";
 import { KakaoMessage, buildDayFile, buildPeriodFile, escapeMarkdown, groupByDay, mergeDayFile, mergePeriodFile, toBlocks } from "../src/kakao";
 import { applyBottom } from "../src/links";
 import { migrate, readProps, setProps, splitFrontmatter } from "../src/marks";
-import { GAP, NBSP, countNames, messageBlockId, parseChat, titleDate, unescapeMd, visible } from "../src/chat";
-import { buildUnits, tokenRegex, tokens } from "../src/search";
-import { guessRoom, readRoom, roomNameOf, roomText } from "../src/rooms";
+import { GAP, NBSP, countNames, findMessage, messageBlockId, parseChat, replyTarget, titleDate, unescapeMd, visible } from "../src/chat";
+import { insertReplyLine } from "../src/main";
+import { buildUnits, pushHistory, tokenRegex, tokens } from "../src/search";
+import { FOLLOW_KEYS, guessRoom, readRoom, resolveRoom, roomNameOf, roomText } from "../src/rooms";
+import { buildNote, layoutPath, relink, splitNote, subDate } from "../src/resplit";
 import { addBookmarkLine, bookmarkKey, cleanBookmarkName, defaultBookmarkName, sortBookmarks } from "../src/bookmarks";
 import { EXAMPLE_LANG, parseExample } from "../src/example";
+import { paintColors, paintSpeaker } from "../src/bubbles";
+import { MIMIC_KAKAO, hexColor, isMimicThemePath, kakaoColors, readMimicTheme } from "../src/mimic";
+import { CHAT_ROOT, DEFAULT_LOOK, cleanLook, fontCss, lookColors, lookFromMimic, lookPalette, mapSelector, mimicCssToChimaera, scopeChatCss } from "../src/theme";
 import { guideText } from "../src/guide";
+import { blockIdOf, settleScroll, watchBlockLinks } from "../src/follow";
+import { filterInOrder, orderReplies, replyMessages } from "../src/replies";
+import { replyItemHay, replyItemText } from "../src/main";
 import * as oldKakao from "./v1.0.0/kakao";
 import * as oldLinks from "./v1.0.0/links";
 
@@ -120,6 +128,17 @@ async function plugin() {
 		c = setDeep("가", true, c);
 		check("하위까지만 켜면 자기 자신은 빠짐(전과 같음)", !isIn("가") && isIn("가/라"));
 		check("1.0.0 설정(뺀 폴더 없음)은 전과 같은 결과", folderIn("인물/조연", ["인물"], ["인물"], []) && !folderIn("인물2", ["인물"], ["인물"], []));
+		const gone = keepFolders({ selected: ["카톡", "카톡/2024", "썰"], deep: ["카톡"], off: ["카톡/2024/2024.01"] }, outside("카톡"));
+		check("지운 폴더와 그 안쪽은 고른 목록에서 빠짐", JSON.stringify(gone) === JSON.stringify({ selected: ["썰"], deep: [], off: [] }), JSON.stringify(gone));
+		check("이름만 비슷한 옆 폴더는 그대로", keepFolders({ selected: ["카톡2"], deep: [], off: [] }, outside("카톡")).selected[0] === "카톡2");
+		freshVault();
+		const pl: any = await plugin();
+		pl.settings.kakaoDelFolders = ["없는폴더"];
+		pl.settings.kakaoDelDeep = ["없는폴더"];
+		pl.settings.searchFolders = ["썰", "사라진/폴더"];
+		const changed = pl.keepFolderPicks((p: string) => exists(p));
+		check("볼트에 없는 폴더는 설정에서 빠짐 (아무것도 안 골랐는데 '1개 고름'으로 뜨던 것)", changed && pl.settings.kakaoDelFolders.length === 0 && pl.settings.kakaoDelDeep.length === 0 && JSON.stringify(pl.settings.searchFolders) === '["썰"]', JSON.stringify([pl.settings.kakaoDelFolders, pl.settings.searchFolders]));
+		check("바뀐 게 없으면 거짓", pl.keepFolderPicks((p: string) => exists(p)) === false);
 	}
 
 	// ── 인물 파일 이름 바뀜 (제자리)
@@ -257,7 +276,7 @@ async function plugin() {
 		s = pl.settings;
 		notices();
 		const room = (folder: string) => `${folder}/키메라 채팅방.md`;
-		const plan0 = { folder: "카톡/슈쥬", conf: { ...pl.defaultRoomConf(), nameMap: "홍길동=보라" }, room: null, addName: "슈쥬언니", fromLast: null };
+		const plan0 = { folder: "카톡/슈쥬", conf: { ...pl.defaultRoomConf(), nameMap: "홍길동=보라", follow: [] }, room: null, addName: "슈쥬언니", fromLast: null };
 		await pl.importKakaoFile(new File([k1], "1.txt"), plan0);
 		check("새 채팅방: 채팅방 노트 생김 + 설명 본문", exists(room("카톡/슈쥬")) && bd(room("카톡/슈쥬")).includes("키메라 플러그인이 이 폴더의 카톡 채팅방을 기억"), exists(room("카톡/슈쥬")) ? rd(room("카톡/슈쥬")) : "없음");
 		let rooms = await pl.rooms();
@@ -284,8 +303,11 @@ async function plugin() {
 		// 설정에서 고친 채팅방 설정이 다음 가져오기에 쓰임
 		await pl.saveRoom(rooms[0].file, { ...rooms[0].conf, unit: "month" });
 		rooms = await pl.rooms();
+		const jan = fs.readdirSync(path.join(V, "카톡/슈쥬/2024/2024.01")).sort();
+		fs.rmSync(path.join(V, "카톡/슈쥬/2024/2024.01", jan[jan.length - 1])); // 이 날은 아직 저장 안 된 날로
 		await pl.importKakaoFile(new File([k2], "2.txt"), { folder: rooms[0].folder, conf: rooms[0].conf, room: rooms[0].file, addName: null, fromLast: null });
-		check("채팅방 저장 단위를 바꾸면 그대로 저장", exists("카톡/슈쥬/2024/2024.01.md"));
+		check("채팅방 저장 단위를 바꾸면 새로 저장하는 날부터 그 단위로 (저장된 날은 원래 노트에)",
+			exists("카톡/슈쥬/2024/2024.01.md") && rd("카톡/슈쥬/2024/2024.01.md").includes(jan[jan.length - 1].replace(/\.md$/, "")) && exists(`카톡/슈쥬/2024/2024.01/${jan[0]}`) && !rd("카톡/슈쥬/2024/2024.01.md").includes(jan[0].replace(/\.md$/, "") + "="), JSON.stringify(jan));
 
 		// 새 채팅방 폴더 기본값
 		s.kakaoOutputFolder = ""; s.kakaoFolderName = "카톡/슈쥬";
@@ -342,7 +364,503 @@ async function plugin() {
 		check("readRoom: 채팅방 노트가 아니면 null",readRoom("---\ntags: [x]\n---\n글\n", pl.defaultRoomConf()) === null);
 	}
 
+	// ── 기본값 따르기·다시 나누기 (3.1.0)
+	console.log("기본값 따르기·다시 나누기");
+	{
+		freshVault();
+		pl = await plugin();
+		s = pl.settings;
+		const def = pl.defaultRoomConf();
+		check("새 채팅방 기본값은 네 항목 모두 따르기", JSON.stringify(def.follow) === JSON.stringify(FOLLOW_KEYS));
+		const old = readRoom(roomText({ ...def, unit: "month", follow: undefined as any }), def)!;
+		check("3.0 채팅방(따르기 표시 없음)은 적힌 값 그대로", old.follow.length === 0 && resolveRoom(old, { ...def, unit: "year" }).unit === "month");
+		const r1 = resolveRoom({ ...def, unit: "month", showNames: false, follow: ["unit"] }, { ...def, unit: "year", showNames: true });
+		check("따르는 항목만 기본값으로", r1.unit === "year" && r1.showNames === false);
+		const bad = readRoom(roomText({ ...def, follow: ["unit", "names", "speakers", "unit"] as any }), def)!;
+		check("방 이름·저장할 사람은 따르기 못 함, 겹친 건 하나로", JSON.stringify(bad.follow) === '["unit"]', JSON.stringify(bad.follow));
+
+		wr("방/키메라 채팅방.md", roomText({ ...def, names: ["보라"], unit: "month", follow: ["unit", "showNames"] }));
+		s.kakaoUnit = "month";
+		let rooms = await pl.rooms();
+		check("기본값을 바꾸면 따르는 채팅방도 같이", rooms[0].eff.unit === "month");
+		s.kakaoUnit = "day";
+		rooms = await pl.rooms();
+		check("기본값을 다시 바꾸면 또 같이", rooms[0].eff.unit === "day" && rooms[0].conf.names[0] === "보라");
+		await pl.saveRoom(rooms[0].file, rooms[0].conf);
+		check("저장하면 지금 기본값도 적어 둠 (예전 키메라용)", rd("방/키메라 채팅방.md").includes('"unit":"day"') && rd("방/키메라 채팅방.md").includes('"follow":["unit","showNames"]'), rd("방/키메라 채팅방.md"));
+		wr("방2/키메라 채팅방.md", roomText({ ...def, names: ["달"], unit: "year", follow: [] }));
+		check("모두 기본값 따르기", (await pl.followAll()) === 2 && (await pl.rooms()).every((r: any) => r.eff.unit === "day" && r.conf.follow.length === 4) && (await pl.followAll()) === 0);
+
+		// 경로
+		check("경로: 일별·월별·년별, 년·월 폴더", layoutPath("방", "day", true, "2024.01.05") === "방/2024/2024.01/2024.01.05.md" && layoutPath("방", "day", false, "2024.01.05") === "방/2024.01.05.md"
+			&& layoutPath("방", "month", true, "2024.01") === "방/2024/2024.01.md" && layoutPath("", "month", false, "2024.01") === "2024.01.md" && layoutPath("방", "year", true, "2024") === "방/2024.md");
+
+		// 노트 뜯고 다시 만들기: 가져오기와 같은 모양
+		const opt = { showNames: true, nameMap: new Map<string, string>(), speakers: new Set<string>() };
+		const msgs: KakaoMessage[] = [
+			{ year: 2024, month: 1, day: 5, sender: "보라", content: "사과 먹을래" },
+			{ year: 2024, month: 1, day: 5, sender: "달", content: "좋아" },
+			{ year: 2024, month: 1, day: 6, sender: "보라", content: "둘째 날" },
+			{ year: 2024, month: 2, day: 1, sender: "달", content: "이월" },
+		];
+		const blocks = groupByDay(msgs);
+		const monthText = buildPeriodFile(blocks.slice(0, 2), opt, "month")!;
+		const yearText = buildPeriodFile(blocks, opt, "year")!;
+		const parts = splitNote(monthText, "2024.01")!;
+		check("월별 노트 → 하루치들", parts.days.length === 2 && parts.days[0].key === "2024.01.05" && parts.days[0].count === 2 && parts.days[1].lines[0].startsWith("보라: 둘째 날"), JSON.stringify(parts.days));
+		check("하루치들 → 월별 노트 (가져오기와 같음)", buildNote("month", parts.days, [], [], []) === monthText, JSON.stringify(buildNote("month", parts.days, [], [], [])));
+		const yp = splitNote(yearText, "2024")!;
+		check("년별 노트도 왕복", yp.days.length === 3 && buildNote("year", yp.days, [], [], []) === yearText, JSON.stringify(buildNote("year", yp.days, [], [], [])));
+		check("일별로 만들면 가져오기와 같음", buildNote("day", [parts.days[0]], [], [], []) === buildDayFile(blocks[0], opt));
+		const withTail = setProps(splitFrontmatter(monthText).fm + splitFrontmatter(monthText).body + "\n[[보라]]\n", { "chimaera-links": ["보라"] });
+		const tp = splitNote("---\ntags: [카톡]\n" + withTail.slice(4), "2024.01")!;
+		check("맨 아래 링크 줄·다른 속성은 따로 챙김", JSON.stringify(tp.links) === '["보라"]' && !tp.days[1].lines.join("\n").includes("[[보라]]") && JSON.stringify(tp.props) === '[["tags: [카톡]"]]', JSON.stringify(tp));
+		const rebuilt = buildNote("day", [tp.days[0]], tp.links, [], tp.props)!;
+		check("새 노트에도 링크 줄·속성", rebuilt.startsWith("---\ntags: [카톡]\nchimaera-count: 2\nchimaera-links") && rebuilt.endsWith("\n\n[[보라]]\n"), JSON.stringify(rebuilt));
+
+		// 링크 고치기
+		check("블록 링크의 날짜", subDate("#^k240105-003") === "2024.01.05" && subDate("#제목") === null);
+		const rl = relink("가 [[2024.01#^k240105-001|사과]] 나 ![[2024.01]] 다 [사과](%EB%B0%A9/2024.01.md#^k240105-002) `[[2024.01]]` [밖](https://x.com/a)", (h) =>
+			h.path === "2024.01" || h.path === "방/2024.01.md" ? `<${h.wiki ? "w" : "m"}${h.embed ? "!" : ""}${h.sub}|${h.alias ?? ""}>` : null);
+		check("링크 고치기: 위키·삽입·마크다운(풀어 씀), 코드·주소는 그대로", rl === "가 <w#^k240105-001|사과> 나 <w!|> 다 <m#^k240105-002|사과> `[[2024.01]]` [밖](https://x.com/a)", rl);
+
+		// 채팅방 다시 나누기: 월별 → 일별 → 월별, 책갈피·답장 링크가 같은 메시지를 가리킴
+		freshVault();
+		pl = await plugin();
+		s = pl.settings;
+		s.kakaoUnit = "month";
+		wr("톡/키메라 채팅방.md", roomText({ ...pl.defaultRoomConf(), names: ["보라"] }));
+		wr("톡/2024/2024.01.md", monthText.replace("달: 좋아 ^k240105-002", "[[2024.01#^k240105-001]]\n달: 좋아 ^k240105-002"));
+		wr("톡/2024/2024.02.md", buildPeriodFile(blocks.slice(2), opt, "month")!);
+		wr("책갈피/음식.md", "- [[2024.01#^k240105-001|사과]]\n- [[2024.02#^k240201-001|이월]]\n- [[2024.01]]\n");
+		rooms = await pl.rooms();
+		check("모양이 맞으면 다시 나눌 노트 없음", pl.resplitTargets(rooms[0]).move.length === 0 && (await pl.resplitRoom(rooms[0])) === false);
+		s.kakaoUnit = "day";
+		rooms = await pl.rooms();
+		check("기본값을 일별로 바꾸면 월별 노트 둘을 다시 나눔", pl.resplitTargets(rooms[0]).move.length === 2);
+		notices();
+		await pl.resplitRoom(rooms[0]);
+		const d5 = "톡/2024/2024.01/2024.01.05.md";
+		check("월별 → 일별: 날마다 노트, 옛 노트는 휴지통", exists(d5) && exists("톡/2024/2024.01/2024.01.06.md") && exists("톡/2024/2024.02/2024.02.01.md") && !exists("톡/2024/2024.01.md") && !exists("톡/2024/2024.02.md"));
+		check("월별 → 일별: 개수 표시와 블록 ID 그대로", rd(d5).includes("chimaera-count: 2") && rd(d5).includes("보라: 사과 먹을래 ^k240105-001") && rd(d5).includes("달: 좋아 ^k240105-002"), rd(d5));
+		check("월별 → 일별: 책갈피가 같은 메시지를 가리킴", rd("책갈피/음식.md") === "- [[2024.01.05#^k240105-001|사과]]\n- [[2024.02.01#^k240201-001|이월]]\n- [[2024.01.05]]\n", rd("책갈피/음식.md"));
+		check("월별 → 일별: 노트 안 답장 링크도 고침 (같은 노트면 옵시디언처럼 [[#^ID]])", rd(d5).includes("[[#^k240105-001]]\n달: 좋아"), rd(d5));
+		check("알림에 옮긴 노트 수", notices().pop()?.includes("옛 노트 2개 → 노트 3개") ?? false);
+		s.kakaoUnit = "month";
+		rooms = await pl.rooms();
+		await pl.resplitRoom(rooms[0]);
+		check("일별 → 월별: 처음 노트와 같음", rd("톡/2024/2024.01.md") === monthText.replace("달: 좋아 ^k240105-002", "[[#^k240105-001]]\n달: 좋아 ^k240105-002") && !exists(d5), rd("톡/2024/2024.01.md"));
+		check("일별 → 월별: 비게 된 월 폴더는 지우고 년 폴더는 그대로", !exists("톡/2024/2024.01") && !exists("톡/2024/2024.02") && exists("톡/2024/2024.01.md"));
+		check("일별 → 월별: 책갈피도 처음대로", rd("책갈피/음식.md") === "- [[2024.01#^k240105-001|사과]]\n- [[2024.02#^k240201-001|이월]]\n- [[2024.01]]\n", rd("책갈피/음식.md"));
+		s.kakaoDateFolders = false;
+		rooms = await pl.rooms();
+		await pl.resplitRoom(rooms[0]);
+		check("년·월 폴더만 끄면 같은 노트를 옮김", exists("톡/2024.01.md") && exists("톡/2024.02.md") && !exists("톡/2024/2024.01.md"));
+		check("년·월 폴더만 끄면: 빈 년 폴더는 지우고 채팅방 폴더는 그대로", !exists("톡/2024") && exists("톡/키메라 채팅방.md"));
+		s.kakaoDateFolders = true;
+		wr("톡/2024/2024.02.md", "남의 노트\n");
+		rooms = await pl.rooms();
+		notices();
+		check("새 자리에 다른 파일이 있으면 그 채팅방은 그대로", (await pl.resplitRoom(rooms[0])) === false && exists("톡/2024.01.md") && (notices().pop()?.includes("다른 파일") ?? false));
+		fs.rmSync(path.join(V, "톡/2024/2024.02.md"));
+		// 다른 파일이 남은 년·월 폴더는 그대로
+		s.kakaoUnit = "day";
+		s.kakaoDateFolders = true;
+		rooms = await pl.rooms();
+		await pl.resplitRoom(rooms[0]);
+		wr("톡/2024/2024.01/사진.png", "x");
+		s.kakaoUnit = "month";
+		rooms = await pl.rooms();
+		await pl.resplitRoom(rooms[0]);
+		check("다른 파일이 남은 월 폴더는 그대로, 빈 월 폴더만 지움", exists("톡/2024/2024.01/사진.png") && !exists("톡/2024/2024.02") && exists("톡/2024/2024.01.md"));
+		fs.rmSync(path.join(V, "톡/2024/2024.01/사진.png"));
+		const custom = "톡/내가 정리/2024.03.md";
+		wr(custom, buildPeriodFile([{ key: "2024.03.02", year: 2024, month: 3, day: 2, msgs: [{ year: 2024, month: 3, day: 2, sender: "보라", content: "삼월" }] }], opt, "month")!);
+		rooms = await pl.rooms();
+		check("직접 다른 곳에 정리한 노트는 단위가 같으면 그대로", !pl.resplitTargets(rooms[0]).move.some((f: any) => f.path === custom));
+
+		// 앞으로 저장할 것만: 이미 다른 모양 노트에 저장된 날은 그 노트에 이어 붙임
+		freshVault();
+		pl = await plugin();
+		s = pl.settings;
+		const pre = { folder: "카톡/슈쥬", conf: { ...pl.defaultRoomConf(), unit: "day" as const, follow: [] }, room: null, addName: "슈쥬언니", fromLast: null };
+		await pl.importKakaoFile(new File([k1], "1.txt"), pre);
+		rooms = await pl.rooms();
+		const dayNotes = pl.roomNotes(rooms[0]).map((f: any) => f.path).sort();
+		await pl.saveRoom(rooms[0].file, { ...rooms[0].conf, unit: "month" });
+		rooms = await pl.rooms();
+		await pl.importKakaoFile(new File([k2], "2.txt"), { folder: rooms[0].folder, conf: rooms[0].conf, room: rooms[0].file, addName: null, fromLast: null });
+		const after = pl.roomNotes(rooms[0]).map((f: any) => f.path);
+		const months = after.filter((p: string) => /\d{4}\.\d{2}\.md$/.test(p));
+		const monthDays = months.flatMap((p: string) => (readProps(rd(p))["chimaera-days"] as string[]).map((e) => e.split("=")[0]));
+		const dailyDays = after.filter((p: string) => /\d{4}\.\d{2}\.\d{2}\.md$/.test(p)).map((p: string) => p.replace(/^.*\/|\.md$/g, ""));
+		check("앞으로만: 원래 일별 노트는 그대로 있고 새 날은 월별로", dayNotes.every((p: string) => after.includes(p)) && months.length > 0, JSON.stringify(after));
+		check("앞으로만: 한 날이 두 노트에 생기지 않음", monthDays.length > 0 && monthDays.every((d: string) => !dailyDays.includes(d)), JSON.stringify({ monthDays, dailyDays }));
+		rooms = await pl.rooms();
+		check("앞으로만으로 섞인 채팅방도 나중에 다시 나눌 수 있음", pl.resplitTargets(rooms[0]).move.length === dayNotes.length);
+	}
+
+	// ── 다시 나누기: 년별을 오갈 때도 책갈피·답장 링크가 같은 메시지를 가리킴 (3.1.0)
+	console.log("다시 나누기: 년별");
+	{
+		const opt = { showNames: true, nameMap: new Map<string, string>(), speakers: new Set<string>() };
+		const m = (month: number, day: number, sender: string, content: string): KakaoMessage => ({ year: 2024, month, day, sender, content });
+		const blocks = groupByDay([m(1, 5, "보라", "사과 먹을래"), m(1, 5, "달", "좋아"), m(2, 1, "보라", "이월")]);
+		const reply = (t: string, to: string) => t.replace("달: 좋아 ^k240105-002", `[[${to}#^k240105-001]]\n달: 좋아 ^k240105-002`);
+		const jan = buildPeriodFile(blocks.slice(0, 1), opt, "month")!;
+		const feb0 = buildPeriodFile(blocks.slice(1), opt, "month")!;
+		// 다른 날 메시지에 단 답장 (이월 → 1월 5일 사과)
+		const feb = feb0.replace("보라: 이월 ^k240201-001", "[[2024.01#^k240105-001]]\n보라: 이월 ^k240201-001");
+		freshVault();
+		const pl = await plugin();
+		const s = pl.settings;
+		s.kakaoUnit = "month";
+		wr("톡/키메라 채팅방.md", roomText({ ...pl.defaultRoomConf(), names: ["보라"] }));
+		wr("톡/2024/2024.01.md", reply(jan, "2024.01"));
+		wr("톡/2024/2024.02.md", feb);
+		wr("책갈피/음식.md", "- [[2024.01#^k240105-001|사과]]\n- [[2024.02#^k240201-001|이월]]\n- [[2024.01]]\n");
+		const marks = (a: string, b: string, plain: string) => `- [[${a}#^k240105-001|사과]]\n- [[${b}#^k240201-001|이월]]\n- [[${plain}]]\n`;
+		const go = async (unit: string) => { s.kakaoUnit = unit; const r = await pl.rooms(); await pl.resplitRoom(r[0]); };
+
+		await go("year");
+		const y = "톡/2024.md";
+		check("월별 → 년별: 한 노트로, 옛 노트는 휴지통", exists(y) && !exists("톡/2024/2024.01.md") && !exists("톡/2024/2024.02.md") && rd(y).includes("보라: 사과 먹을래 ^k240105-001") && rd(y).includes("보라: 이월 ^k240201-001"), rd(y));
+		check("월별 → 년별: 비게 된 년 폴더는 지움", !exists("톡/2024") && exists("톡/키메라 채팅방.md"));
+		check("월별 → 년별: 책갈피", rd("책갈피/음식.md") === marks("2024", "2024", "2024"), rd("책갈피/음식.md"));
+		check("월별 → 년별: 답장 링크 (한 노트가 되면 [[#^ID]])", rd(y).includes("[[#^k240105-001]]\n달: 좋아") && rd(y).includes("[[#^k240105-001]]\n보라: 이월"), rd(y));
+
+		await go("day");
+		const d5 = "톡/2024/2024.01/2024.01.05.md";
+		check("년별 → 일별: 날마다 노트", exists(d5) && exists("톡/2024/2024.02/2024.02.01.md") && !exists(y));
+		check("년별 → 일별: 책갈피", rd("책갈피/음식.md") === marks("2024.01.05", "2024.02.01", "2024.01.05"), rd("책갈피/음식.md"));
+		check("년별 → 일별: 답장 링크", rd(d5).includes("[[#^k240105-001]]\n달: 좋아"), rd(d5));
+		check("년별 → 일별: 다른 날로 갈라진 같은 노트 링크([[#^ID]])는 원래 메시지 노트를 가리킴", rd("톡/2024/2024.02/2024.02.01.md").includes("[[2024.01.05#^k240105-001]]\n보라: 이월"), rd("톡/2024/2024.02/2024.02.01.md"));
+
+		await go("year");
+		check("일별 → 년별: 한 노트로", exists(y) && !exists(d5) && !exists("톡/2024/2024.02/2024.02.01.md"));
+		check("일별 → 년별: 책갈피", rd("책갈피/음식.md") === marks("2024", "2024", "2024"), rd("책갈피/음식.md"));
+		check("일별 → 년별: 답장 링크", rd(y).includes("[[#^k240105-001]]\n달: 좋아") && rd(y).includes("[[#^k240105-001]]\n보라: 이월"), rd(y));
+
+		await go("month");
+		check("년별 → 월별: 처음 노트와 같음 (같은 노트 링크는 [[#^ID]])", rd("톡/2024/2024.01.md") === reply(jan, "") && rd("톡/2024/2024.02.md") === feb && !exists(y), rd("톡/2024/2024.01.md") + rd("톡/2024/2024.02.md"));
+		check("년별 → 월별: 책갈피도 처음대로", rd("책갈피/음식.md") === marks("2024.01", "2024.02", "2024.01"), rd("책갈피/음식.md"));
+	}
+
+	// ── 답장 (3.1.0)
+	console.log("답장");
+	{
+		check("답장 링크: 위키·별명·마크다운", JSON.stringify(replyTarget("[[2024.01.05#^k240105-003]]")) === '{"path":"2024.01.05","id":"k240105-003"}'
+			&& replyTarget("[[톡/2024.01#^k240105-003|사과]]")?.path === "톡/2024.01"
+			&& JSON.stringify(replyTarget("[사과](%ED%86%A1/2024.01.05.md#^k240105-003)")) === '{"path":"톡/2024.01.05.md","id":"k240105-003"}');
+		check("같은 노트 안 답장 링크([[#^ID]], [](#^ID))도 답장 (옵시디언이 같은 노트 메시지를 고르면 이렇게 만듦)", JSON.stringify(replyTarget("[[#^k260103-022]]")) === '{"path":"","id":"k260103-022"}' && replyTarget("[^k260103-022](#^k260103-022)")?.id === "k260103-022");
+		const cs = parseChat(["보라: 사과 ^k260103-021", "", "[[#^k260103-021]]", "달: 좋아 ^k260103-022"], new Set(), new Set(["보라", "달"]));
+		check("같은 노트 답장 링크 줄은 링크로 안 나오고 말풍선 인용으로", cs[2].kind === "reply" && cs[3].kind === "start" && cs[3].reply === "[[#^k260103-021]]", JSON.stringify(cs));
+		check("답장 링크 아님: 블록 없는 링크, 삽입, 글이 섞인 줄", replyTarget("[[2024.01.05]]") === null && replyTarget("![[2024.01.05#^k240105-003]]") === null && replyTarget("봐 [[2024.01.05#^k240105-003]]") === null);
+		const names = new Set(["보라", "달"]);
+		const c = parseChat(["보라: 사과 ^k240105-001", "", "[[2024.01.05#^k240105-001]]", "달: 오 맛있겠다", "진짜로", "", "보라: 응"], new Set(), names);
+		check("링크 줄 + 바로 아래 메시지 = 답장", c[2].kind === "reply" && c[3].kind === "start" && c[3].speaker === "달" && c[3].text === "오 맛있겠다" && c[3].reply === "[[2024.01.05#^k240105-001]]" && c[4].kind === "cont" && c[6].kind === "start" && !c[6].reply, JSON.stringify(c));
+		const c2 = parseChat(["보라: 사과 ^k240105-001", "", "[[2024.01.05#^k240105-001]]", "맛있겠다"], new Set(), names);
+		check("이름 없이 쓴 답장은 내 말", c2[3].kind === "start" && c2[3].speaker === "" && c2[3].text === "맛있겠다" && !!c2[3].reply, JSON.stringify(c2));
+		const c3 = parseChat(["[[2024.01.05#^k240105-001]]", "달: 저장된 메시지 ^k240106-004"], new Set(), names);
+		check("저장된 메시지 위에 붙여도 답장 (블록 ID 그대로)", c3[1].kind === "start" && c3[1].speaker === "달" && c3[1].id === "k240106-004" && !!c3[1].reply, JSON.stringify(c3));
+		const c4 = parseChat(["보라: 하나 ^k240105-001", "", "[[2024.01.05#^k240105-001]]", "", "달: 둘"], new Set(), names);
+		check("아래가 빈 줄이면 그냥 링크 줄", c4[2].kind === "links" && !c4[4].reply);
+		const units = buildUnits({ basename: "2024.01.05", stat: { ctime: 0 } } as any, "---\nchimaera-count: 1\n---\n보라: 사과 ^k240105-001\n\n[[2024.01.05#^k240105-001]]\n달: 맛있겠다\n", true, new Set());
+		check("검색: 답장은 답한 글만 (링크 줄 빼고)", units.length === 2 && units[1].speaker === "달" && units[1].text === "맛있겠다", JSON.stringify(units.map((u) => [u.speaker, u.text])));
+		const quoteSrc = ["보라: 사과 먹을래", `${GAP}`, "빨간 거 ^k240105-001", "", "달: 좋아 ^k240105-002"];
+		check("블록 ID로 원래 메시지 찾기 (여러 줄)", JSON.stringify(findMessage(quoteSrc, "k240105-001", new Set(), names)) === '{"speaker":"보라","lines":["사과 먹을래","","빨간 거"]}' && findMessage(quoteSrc, "k240105-002")?.speaker === "달" && findMessage(quoteSrc, "k999") === null);
+		check("답장 달기: 메시지 위에 링크 줄, 이미 있으면 바꿈", insertReplyLine("a\nb\nc", 1, "[[x#^k1]]") === "a\n[[x#^k1]]\nb\nc" && insertReplyLine("a\n[[y#^k2]]\nb", 2, "[[x#^k1]]") === "a\n[[x#^k1]]\nb");
+		const old = "---\nchimaera-count: 2\n---\n보라: 사과\n[[2024.01.05#^k240105-001]]\n달: 맛있겠다\n";
+		const conv = toBlocks(old, "2024.01.05", new Set(), names);
+		check("업데이트해도 답장 링크는 메시지에 붙어 있음", conv.includes("[[2024.01.05#^k240105-001]]\n달: 맛있겠다 ^k240105-002"), JSON.stringify(conv));
+
+		freshVault();
+		const pl = await plugin();
+		pl.settings.chatNames = ["보라", "달"];
+		wr("톡/2024.01.05.md", "---\nchimaera-count: 2\n---\n보라: 사과 먹을래 ^k240105-001\n\n달: 좋아 ^k240105-002\n");
+		wr("책갈피/음식.md", "- [[2024.01.05#^k240105-001|사과]]\n- [[2024.01.05#^k240105-002]]\n그냥 줄\n");
+		check("인용 상자: 원래 메시지 화자·글자", JSON.stringify(await pl.quoteOf("[[2024.01.05#^k240105-001]]", "톡/2024.01.06.md")) === '{"speaker":"보라","text":"사과 먹을래"}');
+		wr("톡/2024.01.07.md", "---\nchimaera-count: 2\n---\n보라: 밥 ^k240107-001\n\n[[#^k240107-001]]\n달: 먹자 ^k240107-002\n");
+		check("인용 상자: 같은 노트 링크([[#^ID]])는 이 노트에서 찾음", JSON.stringify(await pl.quoteOf("[[#^k240107-001]]", "톡/2024.01.07.md")) === '{"speaker":"보라","text":"밥"}');
+		check("인용 상자: 없는 메시지는 null", (await pl.quoteOf("[[2024.01.05#^k240105-009]]", "x.md")) === null && (await pl.quoteOf("[[없는노트#^k240105-001]]", "x.md")) === null);
+		const items = await pl.bookmarkItems();
+		check("답장 고르기: 책갈피 목록 (이름·분류·블록)", items.length === 2 && items[0].label === "사과" && items[0].category === "음식" && items[0].id === "k240105-001" && items[1].label === "2024.01.05", JSON.stringify(items.map((i: any) => [i.label, i.category, i.id])));
+		// 답장 고르기: 같은 채팅방 메시지 전부, 자리 앞 메시지부터 가까운 순, 책갈피는 맨 위
+		const rm = replyMessages("톡/2024.01.md", "2024.01", "---\nchimaera-days: []\n---\n[24.01]\n[24.01.05]\n\n보라: 사과 먹을래 ^k240105-001\n\n달: 좋아\n빨간 거 ^k240105-002\n\n보라: 옛날 말\n", new Set(), names);
+		check("답장 고르기: 블록 ID 있는 메시지만, 여러 줄은 한 줄로", JSON.stringify(rm.map((m) => [m.id, m.speaker, m.date, m.text, m.line])) === '[["k240105-001","보라","2024.01.05","사과 먹을래",6],["k240105-002","달","2024.01.05","좋아 빨간 거",8]]', JSON.stringify(rm));
+		const mk = (path: string, line: number, date: string) => ({ path, id: `${path}:${line}`, line, speaker: "보라", date, text: "" });
+		const pool = [mk("a.md", 1, "2024.01.01"), mk("a.md", 3, "2024.01.01"), mk("a.md", 5, "2024.01.02"), mk("b.md", 1, "2024.02.01"), mk("b.md", 3, "2024.02.01")];
+		const ord = (at: any) => orderReplies(pool, at).map((m) => m.id).join(",");
+		check("답장 고르기: 답장을 다는 메시지는 빼고 바로 앞부터 가까운 순, 그다음 뒤", ord({ path: "b.md", line: 3 }) === "b.md:1,a.md:5,a.md:3,a.md:1", ord({ path: "b.md", line: 3 }));
+		check("답장 고르기: 커서가 메시지 사이면 위 메시지부터, 아래는 뒤에", ord({ path: "a.md", line: 4 }) === "a.md:3,a.md:1,a.md:5,b.md:1,b.md:3", ord({ path: "a.md", line: 4 }));
+		check("답장 고르기: 자리가 없으면 최근 것부터", ord(null) === "b.md:3,b.md:1,a.md:5,a.md:3,a.md:1", ord(null));
+
+		wr("톡/키메라 채팅방.md", roomText({ ...pl.defaultRoomConf(), names: ["보라"] }));
+		wr("톡/2024.01.06.md", "---\nchimaera-count: 2\n---\n보라: 내일 봐 ^k240106-001\n\n달: 응 ^k240106-002\n");
+		wr("딴방/키메라 채팅방.md", roomText({ ...pl.defaultRoomConf(), names: ["별"] }));
+		wr("딴방/2024.02.01.md", "---\nchimaera-count: 1\n---\n별: 다른 방 ^k240201-001\n");
+		wr("책갈피/딴방.md", "- [[2024.02.01#^k240201-001|딴방 말]]\n");
+		check("인용 상자: 링크의 노트에 없으면(다시 나눔 등) 같은 채팅방에서 블록 ID로 찾음", JSON.stringify(await pl.quoteOf("[[2024#^k240105-001]]", "톡/2024.01.06.md")) === '{"speaker":"보라","text":"사과 먹을래"}' && JSON.stringify(await pl.quoteOf("[[#^k240105-002]]", "톡/2024.01.06.md")) === '{"speaker":"달","text":"좋아"}');
+		check("인용 상자: 다른 채팅방 같은 블록 ID는 안 가져옴", (await pl.quoteOf("[[없는노트#^k240201-001]]", "톡/2024.01.06.md")) === null);
+		const ri = await pl.replyItems("톡/2024.01.06.md", 5);
+		const rt = ri.map((x: any) => replyItemText(x));
+		check("답장 고르기: 답장을 다는 메시지 바로 앞부터 가까운 순, 책갈피 넣은 메시지는 이름이 붙음", JSON.stringify(rt) === JSON.stringify(["보라 · 24.01.06 · 내일 봐", "2024.01.05 · 음식 · 달 · 24.01.05 · 좋아", "사과 · 음식 · 보라 · 24.01.05 · 사과 먹을래", "보라 · 24.01.07 · 밥", "달 · 24.01.07 · 먹자"]), JSON.stringify(rt));
+		const fromMenu = (await pl.replyItems("톡/2024.01.07.md", 6)).map((x: any) => x.id);
+		check("말풍선 메뉴 자리(메시지 첫 줄): 그 메시지 빼고 같은 노트 바로 앞 → 앞 노트 끝부터", JSON.stringify(fromMenu) === JSON.stringify(["k240107-001", "k240106-002", "k240106-001", "k240105-002", "k240105-001"]), JSON.stringify(fromMenu));
+		const firstOfNote = (await pl.replyItems("톡/2024.01.06.md", 3)).map((x: any) => x.id);
+		check("노트 첫 메시지에 답장: 앞 날 노트 마지막 메시지부터", firstOfNote[0] === "k240105-002" && firstOfNote[1] === "k240105-001", JSON.stringify(firstOfNote));
+		const live = "---\nchimaera-count: 2\n---\n보라: 밥 ^k240107-001\n\n새로 쓴 줄\n\n\n달: 먹자 ^k240107-002\n\n";
+		const atCursor = (await pl.replyItems("톡/2024.01.07.md", 10, live)).map((x: any) => x.id);
+		const kw = (q: string, at: any[]) => filterInOrder(at, q, replyItemHay, replyItemText).map((x: any) => x.item.id);
+		const near = await pl.replyItems("톡/2024.01.07.md", 6);
+		check("키워드로 찾아도 가까운 메시지부터 (보라 → 1월 7일 밥, 6일, 5일 순)", JSON.stringify(kw("보라", near)) === JSON.stringify(["k240107-001", "k240106-001", "k240105-001"]), JSON.stringify(kw("보라", near)));
+		check("키워드: 키메라 검색처럼 낱말이 다 들어야, 낱말 안 띄어쓰기는 무시, 띄엄띄엄은 안 걸림", JSON.stringify(kw("달 좋", near)) === '["k240105-002"]' && JSON.stringify(kw("사과먹을", near)) === '["k240105-001"]' && kw("내봐", near).length === 0, JSON.stringify([kw("달 좋", near), kw("사과먹을", near), kw("내봐", near)]));
+		check("키워드: 책갈피 이름·날짜로도", JSON.stringify(kw("사과 음식", near)) === '["k240105-001"]' && JSON.stringify(kw("24.01.06", near)) === '["k240106-002","k240106-001"]', JSON.stringify([kw("사과 음식", near), kw("24.01.06", near)]));
+		const lit = filterInOrder(near, "사과먹", replyItemHay, replyItemText)[0];
+		check("키워드: 보이는 줄에서 맞은 자리 칠하기", !!lit && replyItemText(lit.item).slice(lit.match.matches[0][0], lit.match.matches[0][1]).replace(/\s/g, "") === "사과먹", JSON.stringify(lit?.match));
+		check("편집 화면: 저장 전 글로 커서 바로 앞 메시지부터", atCursor[0] === "k240107-002" && atCursor[1] === "k240107-001", JSON.stringify(atCursor));
+		check("답장 고르기: 다른 채팅방 것은 안 나옴", !rt.some((t: string) => t.includes("다른 방") || t.includes("딴방")));
+	}
+
+	// ── 사람마다 말풍선 색 (3.1.0)
+	console.log("사람마다 말풍선 색");
+	{
+		const fake = () => { const v: Record<string, string> = {}; return { v, el: { style: { setProperty: (k: string, x: string) => { v[k] = x; } } } as any }; };
+		const a = fake();
+		paintSpeaker(a.el, { 달: "#ffeb33" }, "달");
+		check("정한 사람: 내 말·상대 말 색 둘 다 그 색, 글자색은 밝기에 맞춤", a.v["--chimaera-other-bg"] === "#ffeb33" && a.v["--chimaera-mine-bg"] === "#ffeb33" && a.v["--chimaera-other-fg"] === "#1e1e1e", JSON.stringify(a.v));
+		const b = fake();
+		paintSpeaker(b.el, { 달: "#ffeb33" }, "보라");
+		paintSpeaker(b.el, { 달: "#ffeb33" }, null);
+		paintSpeaker(b.el, undefined, "달");
+		check("정하지 않은 사람·이름 없는 줄은 안 건드림", Object.keys(b.v).length === 0, JSON.stringify(b.v));
+		const c = fake();
+		paintColors(c.el, "#202020", "");
+		check("빈 색은 건너뜀, 어두운 색엔 흰 글자", c.v["--chimaera-mine-fg"] === "#ffffff" && !("--chimaera-other-bg" in c.v), JSON.stringify(c.v));
+		check("미믹 카톡 변수도 같이 (테마 CSS가 쓰는 --mk-*, 테두리 선 색 포함)", c.v["--mk-mine"] === "#202020" && c.v["--mk-mine-text"] === "#ffffff" && c.v["--mk-mine-line"] === "#202020" && !("--mk-other" in c.v) && !("--mk-line" in c.v));
+		freshVault();
+		const pl: any = new (Chimaera as any)(new App(V));
+		pl.data = { bubbleSpeakerColors: ["잘못"] };
+		await pl.onload();
+		check("설정에 잘못 들어간 값은 비움", JSON.stringify(pl.settings.bubbleSpeakerColors) === "{}", JSON.stringify(pl.settings.bubbleSpeakerColors));
+		pl.settings.bubbleSpeakerColors = { 보라: "#112233" };
+		check("말풍선·예시에 색이 넘어감", pl.bubbleOptions()?.speakerColors?.["보라"] === "#112233" || !pl.settings.bubbleEnabled);
+	}
+
+	// ── 미믹 테마 불러오기 (3.1.0)
+	console.log("미믹 테마 불러오기");
+	{
+		check("색 값: #rgb는 늘리고, 색이 아닌 값은 버림", hexColor("#ABC") === "#aabbcc" && hexColor(" #FEE500 ") === "#fee500" && hexColor("red") === "" && hexColor(3) === "");
+		check("빈 색은 미믹 기본색, 시스템 모드는 지금 화면 따라", JSON.stringify(kakaoColors({ mode: "system", mine: "#123456" }, true)) === JSON.stringify({ bg: MIMIC_KAKAO.dark.bg, mine: "#123456", other: MIMIC_KAKAO.dark.other })
+			&& kakaoColors({ mode: "light" }, true).other === "#ffffff" && kakaoColors(null, false).bg === "#bacee0");
+		check("미믹에서 배경 투명이면 배경색 없음", kakaoColors({ mode: "light", transparent: true, bg: "#123456" }, false).bg === "" && kakaoColors({ transparent: true }, false).mine === "#fee500");
+		const theme = `// 손으로 고친 테마\n{ "type": "mimic-theme", "name": "봄", "skins": { "kakao": { "mode": "light", "bg": "#ffeeee", "mine": "#ff88aa", }, "memo": {} } }`;
+		check("테마 파일: 주석·끝 쉼표 읽고 카톡 겉모양만", JSON.stringify(readMimicTheme(theme, "mimic-themes/봄.json")) === '{"name":"봄","look":{"mode":"light","bg":"#ffeeee","mine":"#ff88aa"}}');
+		check("카톡 겉모양 없는 테마·미믹 파일 아닌 것은 null", readMimicTheme('{"type":"mimic-theme","skins":{"memo":{}}}', "a.json") === null && readMimicTheme('{"skins":{"kakao":{}}}', "a.json") === null && readMimicTheme("{", "a.json") === null);
+		check("테마 폴더 바로 안 .json만", isMimicThemePath("mimic-themes/봄.json") && !isMimicThemePath("mimic-themes/내보내기/봄.json") && !isMimicThemePath("다른/봄.json"));
+		freshVault();
+		wr("mimic-themes/봄.json", theme);
+		wr("mimic-themes/내보내기/묶음.json", theme);
+		wr("mimic-themes/메모만.json", '{"type":"mimic-theme","name":"메모","skins":{"memo":{}}}');
+		const pl = await plugin();
+		(pl.app as any).plugins = { plugins: { "mimic-style": { settings: { skins: { kakao: { look: { mode: "dark", other: "#334455" } } } } } } };
+		const looks = await pl.mimicLooks();
+		check("테마 목록: 키메라 기본, 미믹 기본 라이트·다크, 미믹 카톡 탭, 테마 파일", JSON.stringify(looks.map((l: any) => l.label)) === JSON.stringify(["키메라 기본 (옵시디언 테마 색)", "미믹 기본 (라이트)", "미믹 기본 (다크)", "미믹 카톡 탭에서 지금 쓰는 겉모양", "테마: 봄"]), JSON.stringify(looks.map((l: any) => l.label)));
+		pl.settings.bubbleSpeakerColors = { 달: "#000000" };
+		await pl.useMimicLook(looks[4].id, looks[4].label, looks[4].look);
+		const s = pl.settings;
+		check("테마를 고르면 색·모드가 바뀌고 사람마다 색은 그대로", s.bubbleMineColor === "#ff88aa" && s.bubbleOtherColor === "" && s.bubbleBgColor === "#ffeeee" && s.bubbleLook.mode === "light" && s.bubbleLook.theme === "mimic-themes/봄.json" && s.bubbleSpeakerColors["달"] === "#000000" && pl.data.bubbleBgColor === "#ffeeee", JSON.stringify(s.bubbleLook));
+		check("상자에는 고른 색만 칠함 (나머지는 CSS, 카톡 모드의 배경색은 body로)", JSON.stringify(pl.chatColors()) === JSON.stringify({ bg: "", mine: "#ff88aa", other: "" }) && pl.bubbleOptions()?.otherColor === "", JSON.stringify(pl.chatColors()));
+		(pl.app as any).plugins = undefined;
+		check("미믹이 없어도 기본 테마·테마 파일은 나옴", (await pl.mimicLooks()).length === 4);
+	}
+
+	// ── 테마 탭 (3.1.0)
+	console.log("테마 탭");
+	{
+		check("저장된 값이 이상하면 기본값", JSON.stringify(cleanLook({ mode: "보라", bubble: 3, css: 1, transparent: "yes" })) === JSON.stringify(DEFAULT_LOOK) && cleanLook({ mode: "dark", bubble: "outline" }).bubble === "outline");
+		check("모드가 비면 옵시디언 테마 색, 시스템이면 지금 화면 따라", lookPalette("", true) === null && lookPalette("system", true)?.bg === "#2a2d31" && lookPalette("system", false)?.bg === "#bacee0" && lookPalette("dark", false)?.other === "#3b3f45");
+		const none = { bg: "", mine: "", other: "" };
+		check("고른 색만, 배경 없음·카톡 모드면 상자 배경색은 비움", JSON.stringify(lookColors({ ...DEFAULT_LOOK, mode: "light" }, { ...none, mine: "#123456", bg: "#abcdef" })) === JSON.stringify({ bg: "", mine: "#123456", other: "" })
+			&& lookColors(DEFAULT_LOOK, { ...none, bg: "#abcdef" }).bg === "#abcdef" && lookColors({ ...DEFAULT_LOOK, transparent: true }, { ...none, bg: "#abcdef" }).bg === ""
+			&& JSON.stringify(lookColors(DEFAULT_LOOK, none)) === JSON.stringify(none));
+		const m = lookFromMimic({ mode: "system", font: "@mimic", bubble: "outline", transparent: true, css: "x", scale: 142, mine: "#ABC", bg: "red" }, true, "name:옛 글꼴");
+		check("미믹 겉모양 옮기기: 배율은 70~130에 5 단위, 색이 아닌 값은 버림", m.scale === 130 && m.look.font === "@mimic" && m.look.bubble === "outline" && m.look.transparent && m.colors.mine === "#aabbcc" && m.colors.bg === "" && lookFromMimic({ scale: 62 }, true, "").scale === 70 && lookFromMimic({}, true, "").scale === null);
+		check("글꼴을 가져오지 않으면 지금 글꼴 그대로, 이상한 글꼴 값은 옵시디언 글꼴로", lookFromMimic({ font: "@mimic" }, false, "name:옛 글꼴").look.font === "name:옛 글꼴" && lookFromMimic({ font: "javascript:" }, true, "x").look.font === "" && lookFromMimic(null, true, "").look.mode === "system");
+		check("글꼴 CSS", fontCss("") === "" && fontCss("@mimic").includes("Malgun Gothic") && fontCss('name:Nanum"; }') === '"Nanum ", var(--font-text, sans-serif)' && fontCss("file:fonts/a.ttf").startsWith('"chimaera-f-') && fontCss("name:  ") === "");
+		const R = CHAT_ROOT;
+		check("미믹 카톡 이름을 키메라 이름으로", mapSelector(".mimic-kakao-row.is-mine .mimic-kakao-bubble") === `body ${R} .chimaera-msg.is-mine .chimaera-bubble`
+			&& mapSelector(".mimic-block .mimic-kakao .mimic-kakao-bubble") === `body ${R} .chimaera-bubble`
+			&& mapSelector("&.is-dark:not(.is-light) .mimic-kakao") === `body.chimaera-is-dark:not(.chimaera-is-light) ${R}`
+			&& mapSelector("&.is-outline .mimic-kakao-row.is-other .mimic-kakao-bubble") === `body.chimaera-outline ${R} .chimaera-msg.is-other .chimaera-bubble`
+			&& mapSelector(".theme-dark & .mimic-kakao-name") === `body.theme-dark ${R} .chimaera-msg-name`
+			&& mapSelector(".chimaera-chat > .chimaera-msg") === `body ${R} > .chimaera-msg`, mapSelector(".mimic-block .mimic-kakao .mimic-kakao-bubble"));
+		check("미믹 날짜 칩(날짜 칸 안의 span)은 키메라 날짜 칸 자체로, 첫 말 줄은 이어진 말이 아닌 줄로",
+			mapSelector(".mimic-kakao-date span") === `body ${R} :is(.chimaera-chat-day, .chimaera-chat-month)` && mapSelector(".mimic-kakao-row.is-first .mimic-kakao-bubble") === `body ${R} .chimaera-msg:not(.is-follow) .chimaera-bubble`);
+		check("사람마다 꾸미기·키메라에 없는 것", mapSelector('[data-name="외계인"] .mimic-kakao-bubble') === `body ${R} [data-name="외계인"] .chimaera-bubble` && mapSelector(".mimic-kakao-avatar") === `body ${R} .mimic-kakao-avatar`);
+		const tr = mimicCssToChimaera(`.mimic-kakao { --mk-mine: #f00; background-image: none; }\n.mimic-kakao-date span, .mimic-kakao-notice span { padding: 0; }\n@media (max-width: 400px) { .mimic-kakao-bubble { font-size: 12px; } }\n--mk-name: red;`) ?? "";
+		check("규칙마다: 여러 선택자, @media 안쪽, 맨 바깥 선언", tr.includes(`body ${R} { --mk-mine: #f00; background-image: none; }`) && tr.includes(`body ${R} :is(.chimaera-chat-day, .chimaera-chat-month),\nbody ${R} .mimic-kakao-notice span {`) && tr.includes(`@media (max-width: 400px) {\nbody ${R} .chimaera-bubble {`) && tr.includes(`body ${R} { --mk-name: red; }`), tr);
+		check("추가 CSS가 비면 빈 값", scopeChatCss("  ") === "" && scopeChatCss("/* 메모 */") === "");
+		check("괄호가 안 맞거나 @import가 있으면 안 씀", scopeChatCss("} body { color: red") === null && scopeChatCss(".a {") === null && scopeChatCss('@import url("x.css");') === null && scopeChatCss('.a::before { content: "}" }') !== null);
+		freshVault();
+		wr("fonts/나눔.ttf", "x");
+		wr("fonts/읽기.txt", "x");
+		const pl = await plugin();
+		check("기본: 키메라 처음 겉모양, 테마 글꼴 가져오기 켬", JSON.stringify(pl.settings.bubbleLook) === JSON.stringify(DEFAULT_LOOK) && pl.settings.bubbleThemeFont === true && pl.lookCss().css === "");
+		check("fonts 폴더의 글꼴 파일만", JSON.stringify(pl.fontFiles().map((f: any) => f.path)) === '["fonts/나눔.ttf"]');
+		pl.settings.bubbleLook = { ...DEFAULT_LOOK, font: "file:fonts/나눔.ttf", css: ".mimic-kakao-bubble { padding: 2px }" };
+		const st = pl.lookCss();
+		check("글꼴 파일·글꼴·추가 CSS가 한 덩어리로", st.css.includes("@font-face") && st.css.includes("app://local/fonts/") && st.css.includes(".chimaera-chat { font-family: \"chimaera-f-") && st.css.includes(".chimaera-bubble { padding: 2px }") && st.css.includes(CHAT_ROOT) && !st.badCss, st.css);
+		pl.settings.bubbleLook.font = "file:fonts/없음.ttf";
+		pl.settings.bubbleLook.css = ".a {";
+		check("없는 글꼴 파일은 @font-face 없이, 괄호가 안 맞는 CSS는 빼고 알림", !pl.lookCss().css.includes("@font-face") && pl.lookCss().badCss);
+		pl.settings.bubbleThemeFont = false;
+		pl.settings.bubbleLook.font = "name:내 글꼴";
+		await pl.useMimicLook("default:dark", "미믹 기본 (다크)", { mode: "dark" });
+		check("글꼴 가져오기를 끄면 테마를 골라도 글꼴 그대로", pl.settings.bubbleLook.font === "name:내 글꼴" && pl.settings.bubbleLook.mode === "dark" && pl.settings.bubbleLook.css === "");
+		pl.settings.bubbleMineColor = "#111111";
+		pl.settings.bubbleFontScale = 120;
+		pl.settings.bubbleThemeFont = true;
+		await pl.useMimicLook("chimaera", "키메라 기본", null);
+		check("키메라 기본: 색·모드·글꼴·크기를 처음대로", JSON.stringify(pl.settings.bubbleLook) === JSON.stringify({ ...DEFAULT_LOOK, theme: "chimaera" }) && pl.settings.bubbleMineColor === "" && pl.settings.bubbleFontScale === 100 && JSON.stringify(pl.chatColors()) === JSON.stringify({ bg: "", mine: "", other: "" }));
+	}
+
+	// ── 최근 검색어 (3.1.0)
+	console.log("최근 검색어");
+	{
+		const seven = ["7", "6", "5", "4", "3", "2", "1"];
+		check("새 검색어는 맨 앞, 8번째가 들어오면 가장 오래된 것을 뺌", JSON.stringify(pushHistory(seven, "8", 7)) === JSON.stringify(["8", "7", "6", "5", "4", "3", "2"]));
+		check("같은 말은 앞으로 옮기기만, 띄어쓰기 여러 칸은 한 칸으로", JSON.stringify(pushHistory(["사과", "감자"], "  감자 ", 7)) === JSON.stringify(["감자", "사과"]) && pushHistory([], "사과   감자", 7)[0] === "사과 감자");
+		check("빈 말은 안 넣음", JSON.stringify(pushHistory(["사과"], "  ", 7)) === '["사과"]');
+		freshVault();
+		const pl = await plugin();
+		const app = pl.app as any;
+		check("기본: 켜짐, 7개", pl.settings.searchHistory === true && pl.settings.searchHistoryMax === 7);
+		for (let i = 1; i <= 9; i++) pl.addSearchHistory(`말${i}`);
+		check("앱 저장소에 7개까지 (볼트 설정에는 안 남음)", JSON.stringify(pl.searchHistory()) === JSON.stringify(["말9", "말8", "말7", "말6", "말5", "말4", "말3"]) && Array.isArray(app.loadLocalStorage("chimaera-search-history")) && !JSON.stringify(pl.data ?? {}).includes("말9"));
+		pl.removeSearchHistory("말8");
+		check("하나 지우기", !pl.searchHistory().includes("말8") && pl.searchHistory().length === 6);
+		pl.settings.searchHistoryMax = 3;
+		check("개수를 줄이면 그만큼만 보임", pl.searchHistory().length === 3 && pl.searchHistory()[0] === "말9");
+		pl.settings.searchHistory = false;
+		pl.addSearchHistory("꺼짐");
+		check("끄면 안 보이고 안 남김", pl.searchHistory().length === 0 && !JSON.stringify(app.loadLocalStorage("chimaera-search-history")).includes("꺼짐"));
+		pl.settings.searchHistory = true;
+		pl.clearSearchHistory();
+		check("모두 지우기", pl.searchHistory().length === 0 && app.loadLocalStorage("chimaera-search-history") === null);
+	}
+
+	// ── 기간 검색·날짜로 검색 (3.1.0)
+	console.log("기간 검색·날짜로 검색");
+	{
+		freshVault();
+		const pl = await plugin();
+		pl.settings.chatNames = ["보라", "달", "유삐"];
+		const conf = pl.defaultRoomConf();
+		wr("방A/키메라 채팅방.md", roomText({ ...conf, names: ["보라방"] }));
+		wr("방B/키메라 채팅방.md", roomText({ ...conf, names: [] }));
+		wr("방A/2024/2024.01.md", buildPeriodFile(groupByDay([
+			{ year: 2024, month: 1, day: 5, sender: "보라", content: "사과" },
+			{ year: 2024, month: 1, day: 5, sender: "달", content: "좋아" },
+			{ year: 2024, month: 1, day: 9, sender: "보라", content: "구일" },
+		]), { showNames: true, nameMap: new Map(), speakers: new Set() }, "month")!);
+		wr("방B/2024/2024.01/2024.01.05.md", buildDayFile(groupByDay([{ year: 2024, month: 1, day: 5, sender: "유삐", content: "비 오네" }])[0], { showNames: true, nameMap: new Map(), speakers: new Set() })!);
+		const all = () => true;
+		const range = await pl.chatIndex.search({ text: "", speaker: "", others: false, from: "2024.01.05", to: "2024.01.05", inScope: all });
+		check("찾을 말 없이 기간만: 그 기간 메시지 전부", range.length === 3 && range.every((h: any) => h.date === "2024.01.05"), JSON.stringify(range.map((h: any) => [h.date, h.text])));
+		check("찾을 말도 기간도 없으면 아무것도 안 찾음", (await pl.chatIndex.search({ text: "", speaker: "", others: false, from: "", to: "", inScope: all })).length === 0);
+		const d5 = await pl.chatIndex.dayStarts("2024.01.05", all);
+		check("날짜로 검색: 채팅방마다 그날 첫 메시지", d5.date === "2024.01.05" && d5.hits.length === 2 && d5.hits[0].text === "사과" && d5.hits[1].text === "비 오네", JSON.stringify(d5.hits.map((h: any) => [h.path, h.text])));
+		check("데려갈 줄은 그 메시지 첫 줄", rd(d5.hits[0].path).split("\n")[d5.hits[0].line].includes("보라: 사과"), String(d5.hits[0].line));
+		const d7 = await pl.chatIndex.dayStarts("2024.01.07", all);
+		check("대화 없는 날은 가장 가까운 다음 날", d7.date === "2024.01.09" && d7.hits.length === 1 && d7.hits[0].text === "구일");
+		const d20 = await pl.chatIndex.dayStarts("2024.01.20", all);
+		check("뒤로 대화가 없으면 가장 가까운 앞 날", d20.date === "2024.01.09");
+		const none = await pl.chatIndex.dayStarts("2024.01.05", () => false);
+		check("찾을 곳에 카톡 노트가 없으면 빈 결과", none.date === "" && none.hits.length === 0);
+		const labels = await pl.roomLabels(d5.hits.map((h: any) => h.path));
+		check("채팅방 이름 (없으면 채팅방 폴더 이름)", labels.get(d5.hits[0].path) === "보라방" && labels.get(d5.hits[1].path) === "방B", JSON.stringify([...labels]));
+		// 이름 없이 쓴 답장은 내 말: 검색 결과 화자도 내 이름
+		pl.settings.bubbleMyName = "보라";
+		const bPath = "방B/2024/2024.01/2024.01.05.md";
+		const bId = /\^(k240105-\d+)/.exec(rd(bPath))![1];
+		wr(bPath, rd(bPath).replace(/\n*$/, "") + `\n\n[[2024.01.05#^${bId}]]\n나도 우산 없어\n`);
+		const mine = await pl.chatIndex.search({ text: "우산", speaker: "보라", others: false, from: "", to: "", inScope: all });
+		check("이름 없이 쓴 답장: 내 이름으로 찾아짐", mine.length === 1 && mine[0].speaker === "보라", JSON.stringify(mine.map((h: any) => [h.speaker, h.text])));
+		const anyone = await pl.chatIndex.search({ text: "우산", speaker: "", others: false, from: "", to: "", inScope: all });
+		check("이름 없이 쓴 답장: 화자 전체에서도 내 이름", anyone.length === 1 && anyone[0].speaker === "보라", JSON.stringify(anyone.map((h: any) => [h.speaker, h.text])));
+		pl.settings.bubbleMyName = "";
+		const noName = await pl.chatIndex.search({ text: "우산", speaker: "", others: false, from: "", to: "", inScope: all });
+		check("내 이름을 안 정했으면 화자 없음", noName.length === 1 && noName[0].speaker === null, JSON.stringify(noName.map((h: any) => [h.speaker, h.text])));
+	}
+
 	// ── 메시지 단위 블록 (2.2.0)
+	// ── 블록 링크로 데려가기: 긴 노트에서 늦게 그려져 자리가 밀려도 그 말풍선에 멈춤
+	console.log("블록 링크로 데려가기");
+	{
+		check("블록 링크만 알아봄", blockIdOf("#^k240105-001") === "k240105-001" && blockIdOf("#제목") === null && blockIdOf(undefined) === null && blockIdOf("#^k1#^k2") === null);
+		const calls: string[] = [];
+		const proto: any = { setEphemeralState(this: any, st: any) { calls.push("원래:" + (st?.subpath ?? st?.line)); } };
+		const undo = watchBlockLinks(proto, (v: any, id) => calls.push(`${v.name}:${id}`));
+		const view = Object.create(proto);
+		view.name = "보기";
+		view.setEphemeralState({ subpath: "#^k240105-001" });
+		view.setEphemeralState({ line: 7 });
+		view.setEphemeralState({ subpath: "#제목" });
+		check("옵시디언 동작을 먼저 하고 블록 링크일 때만 알림", calls.join(",") === "원래:#^k240105-001,보기:k240105-001,원래:7,원래:#제목", calls.join(","));
+		undo();
+		calls.length = 0;
+		view.setEphemeralState({ subpath: "#^k240105-001" });
+		check("끄면 원래대로", calls.join(",") === "원래:#^k240105-001", calls.join(","));
+		check("감쌀 함수가 없으면 그대로", typeof watchBlockLinks({} as any, () => {}) === "function");
+
+		// 가짜 화면: 말풍선 자리(top)를 바꿔 가며 흉내. 맞추면 가운데(300)로 가고, 위쪽이 늦게 그려지면 밀림
+		const fakeRoot = () => {
+			const ls = new Map<string, () => void>();
+			return { ls, getBoundingClientRect: () => ({ top: 0 }), addEventListener: (t: string, f: () => void) => ls.set(t, f), removeEventListener: (t: string) => ls.delete(t) };
+		};
+		const queue: (() => void)[] = [];
+		const wait = (fn: () => void) => queue.push(fn);
+		const drain = (n = 50) => { while (queue.length && n-- > 0) queue.shift()!(); };
+		{
+			const root = fakeRoot();
+			let top = 5000;
+			let scrolls = 0;
+			let step = 0;
+			const el = { getBoundingClientRect: () => ({ top }), scrollIntoView: () => { scrolls++; top = 300; } };
+			let done = 0;
+			let nudged = 0;
+			settleScroll(root, () => {
+				step++;
+				if (step < 3) return null; // 처음엔 아직 안 그려짐
+				if (step === 5) top = 900; // 맞춘 뒤 위쪽이 그려져서 밀림
+				return el;
+			}, { wait, done: () => done++, nudge: () => nudged++ });
+			drain();
+			check("늦게 그려져 밀리면 다시 맞추고 멈춘 뒤 한 번 칠함", done === 1 && top === 300 && scrolls >= 2 && queue.length === 0 && root.ls.size === 0, JSON.stringify({ done, top, scrolls, step }));
+		}
+		{
+			const root = fakeRoot();
+			let top = 5000;
+			const el = { getBoundingClientRect: () => ({ top }), scrollIntoView: () => { top = 300; } };
+			let done = 0;
+			let n = 0;
+			settleScroll(root, () => { if (++n === 2) root.ls.get("wheel")!(); return el; }, { wait, done: () => done++ });
+			drain();
+			check("사용자가 스크롤하면 멈추고 칠하지 않음", done === 0 && queue.length === 0 && root.ls.size === 0);
+		}
+		{
+			const root = fakeRoot();
+			let nudged = 0;
+			let done = 0;
+			settleScroll(root, () => null, { wait, done: () => done++, nudge: () => nudged++, tries: 12 });
+			drain();
+			check("끝내 못 찾으면 그 줄로 몇 번 옮겨 보고 그만둠", done === 0 && nudged >= 2 && queue.length === 0);
+		}
+		const pl = await plugin();
+		check("플러그인이 끌 때 되돌릴 함수를 남김", pl.cleanups.length >= 1);
+	}
+
 	console.log("메시지 단위 블록");
 	{
 		const opt = { showNames: true, nameMap: new Map<string, string>(), speakers: new Set<string>() };
@@ -434,6 +952,24 @@ async function plugin() {
 	check("지우면 휴지통, 손으로 쓴 글·고르지 않은 폴더는 남음",
 		!exists("카톡/일별.md") && !exists("카톡/월별링크.md") && !exists("카톡/옛.md") && exists("카톡/손글.md") && exists("카톡/하위/안쪽.md"));
 	check("지운 개수 알림", notices().pop()?.includes("3개") ?? false);
+	check("키메라가 만들지 않은 파일이 남은 폴더는 그대로", exists("카톡"));
+	// 채팅방을 통째로 지우면 년·월 폴더와 채팅방 폴더(채팅방 노트 포함)도 치움
+	wr("방/둘/키메라 채팅방.md", roomText({ ...pl.defaultRoomConf(), names: ["보라"] }));
+	wr("방/둘/2024/2024.01/2024.01.05.md", "---\nchimaera-count: 1\n---\n보라: 하나\n");
+	wr("방/둘/2024/2024.02/2024.02.01.md", "---\nchimaera-count: 1\n---\n보라: 둘\n");
+	wr("방/셋/키메라 채팅방.md", roomText({ ...pl.defaultRoomConf(), names: ["달"] }));
+	wr("방/셋/2024/2024.03.md", '---\nchimaera-days: ["2024.03.01=1"]\n---\n[24.03.01]\n달: 셋\n');
+	wr("방/셋/2024/메모.md", "내가 쓴 메모\n");
+	wr("방/넷/키메라 채팅방.md", roomText({ ...pl.defaultRoomConf(), names: ["별"] }));
+	wr("방/넷/2024.04.01.md", "---\nchimaera-count: 1\n---\n별: 넷\n");
+	wr("방/넷/사진.png", "x");
+	notices();
+	await pl.deleteKakao(await pl.kakaoFilesIn(["방"], ["방"], []));
+	check("카톡을 다 지우면 년·월 폴더와 채팅방 폴더도 휴지통", !exists("방/둘"));
+	check("키메라가 만들지 않은 파일이 있는 폴더는 남김 (그 위 채팅방 폴더도)", exists("방/셋/2024/메모.md") && exists("방/셋/키메라 채팅방.md") && !exists("방/셋/2024/2024.03.md"));
+	check("채팅방 폴더에 다른 파일이 있으면 채팅방 폴더와 채팅방 노트는 그대로", exists("방/넷/사진.png") && exists("방/넷/키메라 채팅방.md"));
+	check("고른 폴더 자체는 남김", exists("방"));
+	check("알림에 지운 빈 폴더 수", notices().pop()?.includes("빈 폴더 4개") ?? false);
 	wr("링크검사/있음.md", "[[보라]] 왔다\n");
 	wr("링크검사/별명.md", "[[보라|보라짱]] 왔다\n");
 	wr("링크검사/없음.md", "아무 링크 없음\n");

@@ -7,7 +7,7 @@
 //   보라: 아침 뭐 먹지  이름: 내용 = 새 말풍선
 //   둘째 줄           이름 없는 줄 = 바로 위 말풍선에 이어짐
 //   나: 좋아           '나' 또는 설정의 '내 이름'이면 오른쪽
-import { textOn } from "./bubbles";
+import { paintColors, paintSpeaker, textOn } from "./bubbles";
 
 export const EXAMPLE_LANG = "chimaera-chat";
 
@@ -53,6 +53,8 @@ export interface ExampleOptions {
 	myName: string;
 	mineColor: string;
 	otherColor: string;
+	speakerColors?: Record<string, string>;
+	bgColor?: string; // 말풍선 화면 배경색 (3.1.0)
 }
 
 /** 코드블록 처리기: 말풍선 화면(.chimaera-chat)을 작게 그림 */
@@ -60,13 +62,11 @@ export function exampleProcessor(getOpt: () => ExampleOptions) {
 	return (src: string, el: HTMLElement) => {
 		const opt = getOpt();
 		const box = el.createDiv({ cls: "chimaera-chat is-example" });
-		if (opt.mineColor) {
-			box.style.setProperty("--chimaera-mine-bg", opt.mineColor);
-			box.style.setProperty("--chimaera-mine-fg", textOn(opt.mineColor));
-		}
-		if (opt.otherColor) {
-			box.style.setProperty("--chimaera-other-bg", opt.otherColor);
-			box.style.setProperty("--chimaera-other-fg", textOn(opt.otherColor));
+		paintColors(box, opt.mineColor, opt.otherColor);
+		if (opt.bgColor) {
+			box.addClass("has-bg");
+			box.style.setProperty("--chimaera-chat-bg", opt.bgColor);
+			box.style.setProperty("--chimaera-chat-fg", textOn(opt.bgColor) || "inherit");
 		}
 		let prev = "";
 		for (const it of parseExample(src)) {
@@ -82,6 +82,7 @@ export function exampleProcessor(getOpt: () => ExampleOptions) {
 			}
 			const mine = it.speaker === "나" || (!!opt.myName && it.speaker === opt.myName);
 			const row = box.createDiv({ cls: `chimaera-msg ${mine ? "is-mine" : "is-other"}` });
+			paintSpeaker(row, opt.speakerColors, it.speaker === "나" && opt.myName ? opt.myName : it.speaker);
 			if (!mine && it.speaker !== prev) row.createDiv({ cls: "chimaera-msg-name", text: it.speaker });
 			else row.addClass("is-follow");
 			const bubble = row.createDiv({ cls: "chimaera-bubble" });

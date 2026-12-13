@@ -10,13 +10,18 @@ export interface BubbleOptions {
 	myName: string;
 	mineColor: string; // 비면 테마 기본색
 	otherColor: string;
+	speakerColors?: Record<string, string>; // 사람마다 말풍선 색 (3.1.0): 이름 → #rrggbb. 없는 이름은 내/상대 색
 	fontScale: number; // 글자 크기, 본문 글자에 대한 % (2.4.0, 100이면 그대로)
 	known: ReadonlySet<string>;
 	names: ReadonlySet<string>; // 설정의 '이름' 목록 (비면 키메라가 판단)
 	inScope: (path: string) => boolean; // 말풍선을 보여 줄 폴더 안인지
 	// 말풍선 우클릭·길게 누르기 (2.2.0). id: 그 메시지의 블록 ID (옛 노트면 null)
 	// text: 그 말풍선 글자 (책갈피 이름 기본값용)
-	onMenu?: (x: number, y: number, id: string | null, sourcePath: string, text: string) => void;
+	// line: 그 메시지 첫 줄 번호 (답장 달기에서 링크를 넣을 자리)
+	onMenu?: (x: number, y: number, id: string | null, sourcePath: string, text: string, line: number) => void;
+	// 답장 인용 상자 (3.1.0): 답장 링크 → 원래 메시지 화자·글자. 못 찾으면 null
+	quote?: (link: string, sourcePath: string) => Promise<{ speaker: string | null; text: string } | null>;
+	openLink?: (link: string, sourcePath: string) => void; // 인용 상자를 누르면 원래 메시지로
 }
 
 interface Parsed {
@@ -171,6 +176,31 @@ export function textOn(hex: string): string {
 	return lum > 0.55 ? "#1e1e1e" : "#ffffff";
 }
 
+/** 말풍선 색 변수를 상자에 넣음. 빈 값은 건너뜀 (테마 기본색이나 바깥 상자 색을 따름) */
+export function paintColors(el: HTMLElement, mine: string, other: string): void {
+	// 미믹 카톡과 같은 변수도 같이 (테마 탭의 추가 CSS가 --mk-*를 씀). 미믹처럼 테두리만일 때 선 색도 고른 색
+	if (mine) {
+		el.style.setProperty("--chimaera-mine-bg", mine);
+		el.style.setProperty("--chimaera-mine-fg", textOn(mine));
+		el.style.setProperty("--mk-mine", mine);
+		el.style.setProperty("--mk-mine-text", textOn(mine));
+		el.style.setProperty("--mk-mine-line", mine);
+	}
+	if (other) {
+		el.style.setProperty("--chimaera-other-bg", other);
+		el.style.setProperty("--chimaera-other-fg", textOn(other));
+		el.style.setProperty("--mk-other", other);
+		el.style.setProperty("--mk-other-text", textOn(other));
+		el.style.setProperty("--mk-line", other);
+	}
+}
+
+/** 그 사람에게 정한 색이 있으면 그 말 줄에만 덮어씀 (내 말이든 상대 말이든) */
+export function paintSpeaker(row: HTMLElement, colors: Record<string, string> | undefined, speaker: string | null): void {
+	const c = speaker ? colors?.[speaker] : "";
+	if (c) paintColors(row, c, c);
+}
+
 export function bubbleProcessor(getOpt: () => BubbleOptions | null) {
 	return (el: HTMLElement, ctx: MarkdownPostProcessorContext) => {
 		const opt = getOpt();
@@ -185,7 +215,7 @@ export function bubbleProcessor(getOpt: () => BubbleOptions | null) {
 		// 화자 줄이 하나도 없는 구간('이름 표시'를 끄고 저장한 카톡 등)은 원래 화면 그대로.
 		// 2.2.0 모양은 날짜 라벨이 따로 문단이라, 라벨만 있는 구간도 노트에 말풍선이 있으면 그림
 		const section = chat.slice(info.lineStart, info.lineStart + count);
-		const isMsg = (c: ChatLine) => c.kind === "start" || c.kind === "cont";
+		const isMsg = (c: ChatLine) => c.kind === "start" || c.kind === "cont" || c.kind === "reply";
 		const labelsOnly = section.every((c) => c.kind === "day" || c.kind === "month" || c.kind === "blank") && section.some((c) => c.kind !== "blank");
 		if (!section.some(isMsg) && !(labelsOnly && chat.some(isMsg))) return;
 		const groups = splitByBr(p);
@@ -195,14 +225,7 @@ export function bubbleProcessor(getOpt: () => BubbleOptions | null) {
 		const box = createDiv({ cls: "chimaera-chat" });
 		// 메시지 하나짜리 구간(2.2.0 블록)·라벨만 있는 구간은 문단 여백 대신 말풍선 사이 간격만
 		if (labelsOnly || section.every((c) => isMsg(c) || c.kind === "blank")) box.addClass("is-block");
-		if (opt.mineColor) {
-			box.style.setProperty("--chimaera-mine-bg", opt.mineColor);
-			box.style.setProperty("--chimaera-mine-fg", textOn(opt.mineColor));
-		}
-		if (opt.otherColor) {
-			box.style.setProperty("--chimaera-other-bg", opt.otherColor);
-			box.style.setProperty("--chimaera-other-fg", textOn(opt.otherColor));
-		}
+		paintColors(box, opt.mineColor, opt.otherColor);
 		if (opt.fontScale && opt.fontScale !== 100) box.style.fontSize = `${opt.fontScale}%`;
 
 		let bubble: HTMLElement | null = null;
@@ -222,6 +245,8 @@ export function bubbleProcessor(getOpt: () => BubbleOptions | null) {
 				d.append(...nodes);
 				continue;
 			}
+			// 답장 링크 줄은 따로 안 그림 (아래 말풍선 위쪽 인용 상자로)
+			if (c.kind === "reply") continue;
 			if (c.kind === "start" && !plainText) nodes = dropLeading(nodes, c.nameLen);
 			const span = createSpan({ cls: "chimaera-line", attr: { "data-line": String(i) } });
 			span.append(...nodes);
@@ -229,8 +254,12 @@ export function bubbleProcessor(getOpt: () => BubbleOptions | null) {
 				bubble.append(createEl("br"), span);
 				continue;
 			}
-			const mine = !!opt.myName && c.speaker === opt.myName;
-			const row = box.createDiv({ cls: `chimaera-msg ${mine ? "is-mine" : "is-other"}` });
+			// 이름 없이 쓴 답장(speaker "")은 내 말
+			const mine = c.speaker === "" || (!!opt.myName && c.speaker === opt.myName);
+			const who = c.speaker === "" ? opt.myName : c.speaker;
+			// data-name: 미믹 테마의 사람마다 꾸미기([data-name="…"])가 먹게
+			const row = box.createDiv({ cls: `chimaera-msg ${mine ? "is-mine" : "is-other"}`, attr: who ? { "data-name": who } : {} });
+			paintSpeaker(row, opt.speakerColors, c.speaker === "" ? opt.myName : c.speaker);
 			// 상대 말은 화자가 바뀔 때만 이름을 위에 붙임 (카톡처럼). 빈 줄로 끊긴 여러 줄 메시지의 뒷부분은 이름 없이
 			if (!mine && c.kind === "start" && c.speaker && prevSpeaker(chat, i) !== c.speaker) row.createDiv({ cls: "chimaera-msg-name", text: c.speaker });
 			else row.addClass("is-follow");
@@ -242,7 +271,11 @@ export function bubbleProcessor(getOpt: () => BubbleOptions | null) {
 			const onMenu = opt.onMenu;
 			if (onMenu) {
 				const el = bubble;
-				attachMenu(el, (x, y) => onMenu(x, y, id, ctx.sourcePath, el.innerText));
+				attachMenu(el, (x, y) => onMenu(x, y, id, ctx.sourcePath, el.innerText, start));
+			}
+			if (c.kind === "start" && c.reply) {
+				row.addClass("is-reply");
+				bubble.append(replyBox(c.reply, ctx.sourcePath, opt, mine));
 			}
 			bubble.append(span);
 		}
@@ -254,4 +287,31 @@ export function bubbleProcessor(getOpt: () => BubbleOptions | null) {
 		}
 		p.replaceWith(box);
 	};
+}
+
+/** 답장 말풍선 위쪽 인용 상자: "○○에게 답장" + 원래 메시지 한 줄, 가는 선 (카톡 답장 모양) */
+function replyBox(link: string, sourcePath: string, opt: BubbleOptions, mine: boolean): HTMLElement {
+	const box = createDiv({ cls: "chimaera-reply" });
+	const head = box.createDiv({ cls: "chimaera-reply-name", text: "답장" });
+	const quote = box.createDiv({ cls: "chimaera-reply-text" });
+	if (opt.openLink) {
+		const open = opt.openLink;
+		box.addEventListener("click", (e) => {
+			e.preventDefault();
+			e.stopPropagation();
+			open(link, sourcePath);
+		});
+	}
+	void opt.quote?.(link, sourcePath).then((q) => {
+		if (!q) {
+			box.addClass("is-missing");
+			quote.setText("원래 메시지를 찾지 못했습니다");
+			return;
+		}
+		const who = q.speaker === null ? "" : (opt.myName && q.speaker === opt.myName) || q.speaker === "" ? "나" : q.speaker;
+		head.setText(who ? `${who}에게 답장` : "답장");
+		quote.setText(q.text);
+	});
+	void mine;
+	return box;
 }

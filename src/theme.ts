@@ -1,0 +1,328 @@
+// 테마 탭 (3.1.0): 미믹 카톡 탭처럼 말풍선 겉모양을 정함
+//
+// 값은 미믹 카톡 겉모양(LookValues)과 같은 꼴이라 미믹 테마를 그대로 옮겨 올 수 있음.
+// 색 세 가지와 글자 크기는 예전부터 있던 설정(bubbleMineColor 등)에 그대로 두고, 나머지만 bubbleLook에.
+// 고른 색이 없는 칸은 모드가 정함: 모드가 비면 옵시디언 테마 색, 아니면 미믹 카톡 기본색(styles.css)과 테마 CSS
+
+import { ChatColors, MIMIC_KAKAO, hexColor } from "./mimic";
+
+export type LookMode = "" | "system" | "light" | "dark";
+
+export interface ChatLook {
+	theme: string; // 마지막으로 고른 테마 (설정 화면 표시용). 칸을 직접 고치면 ""(사용자 설정)
+	mode: LookMode;
+	font: string; // "" 옵시디언 글꼴 · "@mimic" 미믹 고딕 · "file:경로" 볼트 글꼴 파일 · "name:이름"
+	bubble: "fill" | "outline";
+	transparent: boolean; // 배경 없음
+	css: string; // 추가 CSS (말풍선 화면 안에만)
+}
+
+export const DEFAULT_LOOK: ChatLook = { theme: "", mode: "", font: "", bubble: "fill", transparent: false, css: "" };
+
+/** 저장된 값이 이상하면 기본값으로 */
+export function cleanLook(v: unknown): ChatLook {
+	const o: any = v && typeof v === "object" && !Array.isArray(v) ? v : {};
+	return {
+		theme: typeof o.theme === "string" ? o.theme : "",
+		mode: o.mode === "system" || o.mode === "light" || o.mode === "dark" ? o.mode : "",
+		font: typeof o.font === "string" ? o.font : "",
+		bubble: o.bubble === "outline" ? "outline" : "fill",
+		transparent: o.transparent === true,
+		css: typeof o.css === "string" ? o.css : "",
+	};
+}
+
+/** 색을 고르지 않은 칸에 쓸 기본색. 모드가 비면 null (옵시디언 테마 색) */
+export function lookPalette(mode: LookMode, dark: boolean): ChatColors | null {
+	if (!mode) return null;
+	return MIMIC_KAKAO[mode === "system" ? (dark ? "dark" : "light") : mode];
+}
+
+/**
+ * 상자에 직접 칠할 색: 고른 색만. 고르지 않은 칸은 CSS가 채움 (모드가 비면 옵시디언 테마 색, 아니면 미믹 카톡 기본값 위에 테마 CSS).
+ * 모드가 카톡 색이면 배경색은 body의 --mimic-bg-user로 가므로 여기서는 비움
+ */
+export function lookColors(look: ChatLook, picked: ChatColors, _dark = false): ChatColors {
+	return {
+		bg: look.transparent || look.mode ? "" : picked.bg,
+		mine: picked.mine,
+		other: picked.other,
+	};
+}
+
+/** 미믹 카톡 겉모양 → 키메라 값. 글꼴은 가져올 때만, 배율은 70~130%에 맞춰 5% 단위로 */
+export function lookFromMimic(l: any, withFont: boolean, oldFont: string): { look: Omit<ChatLook, "theme">; colors: ChatColors; scale: number | null } {
+	const o = l && typeof l === "object" ? l : {};
+	const font = typeof o.font === "string" && (o.font === "" || o.font === "@mimic" || /^(file|name):./.test(o.font)) ? o.font : "";
+	const scale = typeof o.scale === "number" && isFinite(o.scale) ? Math.min(130, Math.max(70, Math.round(o.scale / 5) * 5)) : null;
+	return {
+		look: {
+			mode: o.mode === "light" || o.mode === "dark" ? o.mode : "system",
+			font: withFont ? font : oldFont,
+			bubble: o.bubble === "outline" ? "outline" : "fill",
+			transparent: o.transparent === true,
+			css: typeof o.css === "string" ? o.css : "",
+		},
+		colors: { bg: hexColor(o.bg), mine: hexColor(o.mine), other: hexColor(o.other) },
+		scale,
+	};
+}
+
+// ── 글꼴
+
+export const MIMIC_GOTHIC = `"Apple SD Gothic Neo", "Pretendard", "Noto Sans KR", "Noto Sans CJK KR", "Malgun Gothic", sans-serif`;
+export const FONT_FOLDER = "fonts"; // 미믹과 같은 글꼴 폴더
+export const FONT_EXT = /\.(ttf|otf|woff2?)$/i;
+
+/** 볼트 글꼴 파일마다 붙이는 이름 (미믹과 겹치지 않게 키메라 이름으로) */
+export function fileFamily(path: string): string {
+	let h = 2166136261;
+	for (const ch of path) h = Math.imul(h ^ ch.charCodeAt(0), 16777619) >>> 0;
+	return `chimaera-f-${h.toString(36)}`;
+}
+
+const quote = (name: string) => `"${name.replace(/["\\\n;{}]/g, "")}"`;
+
+/** 설정 값 → font-family. ""면 옵시디언 글꼴 그대로 */
+export function fontCss(font: string): string {
+	if (font === "@mimic") return MIMIC_GOTHIC;
+	if (font.startsWith("file:") && font.length > 5) return `"${fileFamily(font.slice(5))}", var(--font-text, sans-serif)`;
+	if (font.startsWith("name:") && font.slice(5).trim()) return `${quote(font.slice(5).trim())}, var(--font-text, sans-serif)`;
+	return "";
+}
+
+/** 글꼴 이름 보이기용 */
+export function fontLabel(font: string): string {
+	if (!font) return "옵시디언 글꼴";
+	if (font === "@mimic") return "미믹 고딕";
+	return font.replace(/^(file|name):/, "").replace(/^.*\//, "");
+}
+
+// ── 추가 CSS
+//
+// 미믹은 추가 CSS를 .mimic-block.mimic-block-kakao { … } 안에 넣고, 그 안에서 &는 바깥 상자(.mimic-block)임.
+// 바깥 상자에는 모드·모양 표시(is-dark, is-light, is-outline, is-transparent)가 붙고, 그 안의 .mimic-kakao가 짤 바탕.
+// 키메라에서는
+//   바깥 상자 → body (표시는 body.chimaera-is-dark 등, 테마 탭 값으로 붙음)
+//   짤 바탕 → 말풍선이 있는 노트의 읽기 화면 (예시 말풍선은 그 상자). 메시지마다 상자가 따로라 바탕을 여기에 칠해야 무늬가 안 끊김
+//   말 줄·말풍선·이름·날짜 칩 → 키메라 이름
+// 키메라에 없는 것(프로필 사진·시간·알림 등)은 이름을 그대로 둬서 아무 데도 안 먹음
+
+/** 짤 바탕 자리 */
+export const CHAT_ROOT = ":is(.markdown-preview-view:has(.chimaera-chat:not(.is-example)), .chimaera-chat.is-example)";
+const CHIP = ":is(.chimaera-chat-day, .chimaera-chat-month)";
+
+const STATE: [RegExp, string][] = [
+	[/\.is-dark(?![\w-])/g, ".chimaera-is-dark"],
+	[/\.is-light(?![\w-])/g, ".chimaera-is-light"],
+	[/\.is-outline(?![\w-])/g, ".chimaera-outline"],
+	[/\.is-transparent(?![\w-])/g, ".chimaera-is-transparent"],
+];
+const PART: [RegExp, string][] = [
+	[/\.mimic-kakao-row(?![\w-])/g, ".chimaera-msg"],
+	[/\.mimic-kakao-bubble(?![\w-])/g, ".chimaera-bubble"],
+	[/\.mimic-kakao-name(?![\w-])/g, ".chimaera-msg-name"],
+	[/\.mimic-kakao-date(?![\w-])/g, CHIP],
+];
+const IS_BLOCK = /(^&|\.mimic-block(?:-kakao)?(?![\w-]))/;
+const IS_ROOT = /\.(?:mimic-kakao|mimic|chimaera-chat)(?![\w-])/;
+
+/** 괄호·따옴표 밖의 sep으로 자름 */
+function splitTop(s: string, sep: string): string[] {
+	const out: string[] = [];
+	let depth = 0;
+	let cur = "";
+	for (let i = 0; i < s.length; i++) {
+		const ch = s[i];
+		if (ch === '"' || ch === "'") {
+			const j = s.indexOf(ch, i + 1);
+			const end = j < 0 ? s.length - 1 : j;
+			cur += s.slice(i, end + 1);
+			i = end;
+			continue;
+		}
+		if (ch === "(" || ch === "[") depth++;
+		else if (ch === ")" || ch === "]") depth--;
+		if (ch === sep && depth === 0) {
+			out.push(cur);
+			cur = "";
+		} else cur += ch;
+	}
+	out.push(cur);
+	return out;
+}
+
+/** 선택자 하나를 [잇는 기호, 조각]으로 */
+function compounds(sel: string): { comb: string; comp: string }[] {
+	const out: { comb: string; comp: string }[] = [];
+	let depth = 0;
+	let comb = "";
+	let cur = "";
+	const push = () => {
+		if (cur) out.push({ comb: out.length ? comb || " " : "", comp: cur });
+		cur = "";
+		comb = "";
+	};
+	for (let i = 0; i < sel.length; i++) {
+		const ch = sel[i];
+		if (ch === '"' || ch === "'") {
+			const j = sel.indexOf(ch, i + 1);
+			const end = j < 0 ? sel.length - 1 : j;
+			cur += sel.slice(i, end + 1);
+			i = end;
+			continue;
+		}
+		if (ch === "(" || ch === "[") depth++;
+		else if (ch === ")" || ch === "]") depth--;
+		if (depth === 0 && /[\s>+~]/.test(ch)) {
+			if (cur) push();
+			if (ch !== " " && ch !== "\n" && ch !== "\t" && ch !== "\r") comb = ` ${ch} `;
+			continue;
+		}
+		cur += ch;
+	}
+	push();
+	return out;
+}
+
+/** 미믹 카톡 선택자 하나 → 키메라 선택자 */
+export function mapSelector(sel: string): string {
+	const parts = compounds(sel.trim());
+	if (!parts.length) return sel;
+	// 바깥 상자(&, .mimic-block)까지는 body 하나로 합침 (.theme-dark &도 body.theme-dark로)
+	let head = "body";
+	let rest = parts;
+	const bi = parts.findIndex((p) => IS_BLOCK.test(p.comp));
+	if (bi >= 0) {
+		let pre = parts.slice(0, bi + 1).map((p) => p.comp.replace(/^(?:body|html)(?![\w-])/, "").replace(/&/g, "").replace(/\.mimic-block(?:-kakao)?(?![\w-])/g, "")).join("");
+		for (const [re, to] of STATE) pre = pre.replace(re, to);
+		head = "body" + pre;
+		rest = parts.slice(bi + 1);
+	}
+	const out: string[] = [];
+	const ri = rest.findIndex((p) => IS_ROOT.test(p.comp));
+	if (ri < 0) out.push(" " + CHAT_ROOT);
+	for (let i = 0; i < rest.length; i++) {
+		const p = rest[i];
+		let comp = p.comp;
+		if (i === ri) comp = CHAT_ROOT + comp.replace(IS_ROOT, "").replace(/\.(?:mimic-kakao|mimic|chimaera-chat)(?![\w-])/g, "");
+		else {
+			if (/\.mimic-kakao-row(?![\w-])/.test(comp)) comp = comp.replace(/\.is-first(?![\w-])/g, ":not(.is-follow)");
+			const isDate = /\.mimic-kakao-date(?![\w-])/.test(comp);
+			for (const [re, to] of PART) comp = comp.replace(re, to);
+			// 미믹 날짜 칩은 .mimic-kakao-date 안의 span, 키메라는 그 칸 자체
+			if (isDate && rest[i + 1]?.comp === "span") rest = [...rest.slice(0, i + 1), ...rest.slice(i + 2)];
+		}
+		out.push((i === 0 ? " " : p.comb) + comp);
+	}
+	return head + out.join("");
+}
+
+/** 중첩해서 쓴 안쪽 규칙은 이름만 바꿈 (&는 바깥 선택자) */
+function mapNames(css: string): string {
+	let out = css;
+	for (const [re, to] of PART) out = out.replace(re, to);
+	return out;
+}
+
+/** 규칙 덩어리를 하나씩: [앞부분, 안쪽] (@media 등도 같은 꼴) */
+function rules(css: string): { pre: string; body: string }[] | null {
+	const out: { pre: string; body: string }[] = [];
+	let i = 0;
+	const n = css.length;
+	let start = 0;
+	while (i < n) {
+		const ch = css[i];
+		if (ch === '"' || ch === "'") {
+			const j = css.indexOf(ch, i + 1);
+			i = j < 0 ? n : j + 1;
+			continue;
+		}
+		if (ch === "/" && css[i + 1] === "*") {
+			const j = css.indexOf("*/", i + 2);
+			i = j < 0 ? n : j + 2;
+			continue;
+		}
+		if (ch === ";" && !css.slice(start, i).includes("{")) {
+			// 맨 바깥의 선언(--mk-mine: …;)은 짤 바탕에 붙임
+			out.push({ pre: "", body: css.slice(start, i + 1) });
+			start = i + 1;
+		} else if (ch === "{") {
+			let depth = 1;
+			let j = i + 1;
+			while (j < n && depth > 0) {
+				const c = css[j];
+				if (c === '"' || c === "'") {
+					const k = css.indexOf(c, j + 1);
+					j = k < 0 ? n : k + 1;
+					continue;
+				}
+				if (c === "/" && css[j + 1] === "*") {
+					const k = css.indexOf("*/", j + 2);
+					j = k < 0 ? n : k + 2;
+					continue;
+				}
+				if (c === "{") depth++;
+				else if (c === "}") depth--;
+				j++;
+			}
+			if (depth !== 0) return null;
+			out.push({ pre: css.slice(start, i).trim(), body: css.slice(i + 1, j - 1) });
+			i = j;
+			start = j;
+			continue;
+		} else if (ch === "}") return null;
+		i++;
+	}
+	if (css.slice(start).replace(/\/\*[\s\S]*?\*\//g, "").trim()) out.push({ pre: "", body: css.slice(start) });
+	return out;
+}
+
+/** 미믹 카톡용 CSS를 키메라 화면에 맞게. 괄호가 안 맞으면 null */
+export function mimicCssToChimaera(css: string): string | null {
+	const list = rules(css);
+	if (!list) return null;
+	const out: string[] = [];
+	for (const r of list) {
+		if (!r.pre) {
+			if (r.body.trim()) out.push(`body ${CHAT_ROOT} { ${r.body.trim()} }`);
+			continue;
+		}
+		if (/^@(media|supports|container|layer)\b/i.test(r.pre)) {
+			const inner = mimicCssToChimaera(r.body);
+			if (inner === null) return null;
+			out.push(`${r.pre} {\n${inner}\n}`);
+			continue;
+		}
+		if (r.pre.startsWith("@")) {
+			out.push(`${r.pre} {${r.body}}`);
+			continue;
+		}
+		const sel = splitTop(r.pre, ",").map((x) => x.trim()).filter(Boolean).map(mapSelector).join(",\n");
+		out.push(`${sel} {${/[{}]/.test(r.body) ? mapNames(r.body) : r.body}}`);
+	}
+	return out.join("\n");
+}
+
+/** 추가 CSS를 말풍선 화면에만 먹게. 괄호가 안 맞거나 @import가 있으면 null (아예 안 씀) */
+export function scopeChatCss(css: string): string | null {
+	const body = css.replace(/<\/?style/gi, "");
+	if (!body.trim()) return "";
+	if (/@import/i.test(body)) return null;
+	return mimicCssToChimaera(body);
+}
+
+/** 테마 탭 값으로 만드는 스타일 한 덩어리 (글꼴 파일, 글꼴, 추가 CSS). 글꼴 파일 주소는 밖에서 받음 */
+export function lookStyle(look: ChatLook, fontUrl: (path: string) => string | null): { css: string; badCss: boolean } {
+	const parts: string[] = [];
+	if (look.font.startsWith("file:")) {
+		const path = look.font.slice(5);
+		const url = fontUrl(path);
+		if (url) parts.push(`@font-face { font-family: "${fileFamily(path)}"; src: url("${url.replace(/["\\\n]/g, "")}"); }`);
+	}
+	const fam = fontCss(look.font);
+	if (fam) parts.push(`.chimaera-chat { font-family: ${fam}; }`);
+	const extra = scopeChatCss(look.css);
+	if (extra) parts.push(extra);
+	return { css: parts.join("\n"), badCss: extra === null };
+}

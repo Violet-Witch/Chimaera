@@ -63,3 +63,11 @@ export function setDeep(path: string, on: boolean, cur: Picked): Picked {
 		off: cur.off.filter((x) => !under(x, path)),
 	};
 }
+
+/** 고른 목록에서 keep이 거짓인 경로를 뺌 (지워진 폴더가 "n개 고름"에 남지 않게) */
+export function keepFolders(cur: Picked, keep: (path: string) => boolean): Picked {
+	return { selected: cur.selected.filter(keep), deep: cur.deep.filter(keep), off: cur.off.filter(keep) };
+}
+
+/** 이 폴더와 그 안쪽 경로가 아니면 참 */
+export const outside = (folder: string) => (p: string) => p !== folder && !under(p, folder);

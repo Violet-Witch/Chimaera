@@ -12,7 +12,8 @@
 //   메시지 사이에 빈 줄, 메시지 마지막 줄 끝에 블록 ID " ^k240105-003",
 //   메시지 안의 빈 줄은 ZWNJ(\u200C, 폭 없는 글자)만 있는 줄로 저장해서 블록이 끊기지 않게 함
 
-export type ChatKind = "start" | "cont" | "day" | "month" | "links" | "blank" | "plain";
+// reply: 메시지 바로 위(빈 줄 없이)에 붙인 책갈피 링크 한 줄. 바로 아래 메시지가 그 메시지에 단 답장 (3.1.0)
+export type ChatKind = "start" | "cont" | "day" | "month" | "links" | "blank" | "plain" | "reply";
 
 export interface ChatLine {
 	kind: ChatKind;
@@ -21,6 +22,32 @@ export interface ChatLine {
 	nameLen: number; // 보이는 글자 기준 "이름: " 길이 (start만, 화면에서 떼어 낼 때 씀)
 	date: string | null; // 라벨에서 읽은 날짜 YYYY.MM.DD (월별·년별), 없으면 null
 	id: string | null; // 이 줄 끝에 붙은 블록 ID (^ 뺀 것), 없으면 null
+	reply?: string; // start: 이 메시지가 답장이면 원래 메시지 링크 (바로 위 reply 줄의 글자 그대로)
+}
+
+// ── 답장 (3.1.0) ──────────────────────────────────────
+// 책갈피 링크([[노트#^ID]] 또는 [글](노트.md#^ID)) 한 줄 + 바로 아래 메시지 = 그 메시지에 단 답장
+
+const REPLY_WIKI = /^\[\[([^\[\]|#]*)#\^([A-Za-z0-9-]+)(?:\|[^\[\]]*)?\]\]$/;
+const REPLY_MD = /^\[[^\[\]]*\]\((<[^<>]*>|[^()\s<>]*)\)$/;
+
+/** 답장 링크 한 줄이면 원래 메시지의 노트 링크 경로와 블록 ID. 아니면 null. 같은 노트 안 링크([[#^ID]])는 경로가 "" */
+export function replyTarget(line: string): { path: string; id: string } | null {
+	const t = line.trim();
+	const w = REPLY_WIKI.exec(t);
+	if (w) return { path: w[1], id: w[2] };
+	const m = REPLY_MD.exec(t);
+	if (!m) return null;
+	const raw = m[1].replace(/^<|>$/g, "");
+	const at = raw.indexOf("#^");
+	if (at < 0 || !/^[A-Za-z0-9-]+$/.test(raw.slice(at + 2))) return null;
+	let path = raw.slice(0, at);
+	try {
+		path = decodeURI(path);
+	} catch {
+		/* 그대로 */
+	}
+	return { path, id: raw.slice(at + 2) };
 }
 
 const DAY_LABEL = /^\[(\d{2})\.(\d{1,2})\.(\d{1,2})\]\s*(?:<!--chimaera-count:\d+-->)?\s*$/;
@@ -128,9 +155,11 @@ export function blockInner(lines: string[]): boolean[] {
 			const id = splitBlockId(lines[k].replace(/\r$/, "")).id;
 			if (id && blockIdNumber(id) !== null) ours.push(k);
 		}
-		const first = lines[i].replace(/\r$/, "");
+		// 맨 위가 답장 링크 줄이면 그 아래 줄부터가 메시지
+		const s0 = j - i >= 2 && replyTarget(lines[i].replace(/\r$/, "")) ? i + 1 : i;
+		const first = lines[s0].replace(/\r$/, "");
 		const label = DAY_LABEL.test(first) || MONTH_LABEL.test(first);
-		if (!label && ours.length === 1 && ours[0] === j - 1) for (let k = i + 1; k < j; k++) inner[k] = true;
+		if (!label && ours.length === 1 && ours[0] === j - 1) for (let k = s0 + 1; k < j; k++) inner[k] = true;
 		i = j;
 	}
 	return inner;
@@ -205,6 +234,22 @@ export function parseChat(lines: string[], known: ReadonlySet<string> = new Set(
 			out.push({ ...base, kind: "month", text: `${2000 + +mo[1]}.${pad(+mo[2])}` });
 			continue;
 		}
+		// 답장 링크 줄: 바로 아래가 빈 줄이 아니면 그 아래 줄이 답장 메시지
+		const next = lines[idx + 1]?.replace(/\r$/, "") ?? "";
+		if (replyTarget(line) && next.trim() !== "" && !isGapLine(next) && !DAY_LABEL.test(next) && !MONTH_LABEL.test(next)) {
+			out.push({ ...base, kind: "reply", text: line.trim() });
+			const n = splitBlockId(next);
+			const np = namePrefix(n.text);
+			const nname = np ? visible(np.raw) : "";
+			const named = np && (names.size > 0 ? names.has(nname) : block !== "nameless");
+			idx++;
+			// 이름 없이 쓴 답장은 내가 쓴 것으로 (speaker "")
+			out.push({ speaker: named ? nname : "", text: visible(named ? np!.rest : n.text), nameLen: named ? nname.length + 2 : 0, date: label, id: n.id, kind: "start", reply: line.trim() });
+			speaker = named ? nname : "";
+			inMessage = true;
+			if (named) block = "named";
+			continue;
+		}
 		if (LINKS_ONLY.test(line.trim()) || OLD_COMMENT.test(line.trim())) {
 			inMessage = false;
 			out.push({ ...base, kind: "links", text: visible(line) });
@@ -254,3 +299,18 @@ export function stampDate(ms: number): string {
 
 /** 달력 입력값 YYYY-MM-DD → YYYY.MM.DD (비면 "") */
 export const inputDate = (v: string) => v.replace(/-/g, ".");
+
+/**
+ * 블록 ID로 메시지 찾기 (답장 인용 상자용): 그 메시지의 화자와 글자(줄마다).
+ * lines: 노트 본문 줄 (속성 칸은 빈 줄로 바꿔도 됨). 못 찾으면 null
+ */
+export function findMessage(lines: string[], id: string, known: ReadonlySet<string> = new Set(), names: ReadonlySet<string> = new Set()): { speaker: string | null; lines: string[] } | null {
+	const chat = parseChat(lines, known, names);
+	const end = chat.findIndex((c) => c.id === id);
+	if (end === -1) return null;
+	let start = end;
+	while (start > 0 && chat[start].kind !== "start" && (chat[start].kind === "cont" || chat[start].kind === "blank")) start--;
+	if (chat[start].kind !== "start") start = end;
+	const out = chat.slice(start, end + 1).filter((c) => c.kind === "start" || c.kind === "cont" || c.kind === "plain").map((c) => c.text);
+	return { speaker: chat[start].kind === "start" ? chat[start].speaker : null, lines: out };
+}

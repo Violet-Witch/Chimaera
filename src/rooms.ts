@@ -18,6 +18,19 @@ export interface RoomConf {
 	showNames: boolean;
 	nameMap: string; // "원래이름=바꿀이름" 줄마다
 	speakers: string; // 저장할 사람 줄마다, 비우면 전원
+	follow: FollowKey[]; // 카톡 탭 '새 채팅방 기본값'을 따르는 항목. 적힌 값 대신 기본값을 씀
+}
+
+/** 채팅방마다 기본값을 따를 수 있는 항목. 방 이름·저장할 사람은 방마다 달라서 뺌 */
+export const FOLLOW_KEYS = ["unit", "dateFolders", "showNames", "nameMap"] as const;
+export type FollowKey = (typeof FOLLOW_KEYS)[number];
+const isFollowKey = (v: unknown): v is FollowKey => (FOLLOW_KEYS as readonly unknown[]).includes(v);
+
+/** 기본값을 따르는 항목을 기본값으로 채운 설정 (실제로 저장에 쓰는 값) */
+export function resolveRoom(conf: RoomConf, def: RoomConf): RoomConf {
+	const out: RoomConf = { ...conf, follow: [...conf.follow] };
+	for (const k of conf.follow) (out as any)[k] = def[k];
+	return out;
 }
 
 /** 채팅방 노트 본문: 이 노트를 우연히 본 사람이 당황하지 않게 */
@@ -48,10 +61,15 @@ export function readRoom(text: string, fallback: RoomConf): RoomConf | null {
 		showNames: bool(o.showNames, fallback.showNames),
 		nameMap: str(o.nameMap, fallback.nameMap),
 		speakers: str(o.speakers, fallback.speakers),
+		// 3.0까지 만든 채팅방은 follow가 없음 → 따로 정한 값 그대로 (예전과 같게)
+		follow: Array.isArray(o.follow) ? [...new Set(o.follow.filter(isFollowKey))] : [],
 	};
 }
 
-/** 설정을 적은 채팅방 노트 글. cur가 있으면 속성만 바꾸고 본문은 그대로 */
+/**
+ * 설정을 적은 채팅방 노트 글. cur가 있으면 속성만 바꾸고 본문은 그대로.
+ * 기본값을 따르는 항목도 지금 기본값을 같이 적어 둠 (3.0 이하 키메라가 읽어도 같은 값이 되게)
+ */
 export function roomText(conf: RoomConf, cur: string | null = null): string {
 	return setProps(cur ?? ROOM_BODY, { [P_ROOM]: conf });
 }

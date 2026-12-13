@@ -35,6 +35,15 @@ export interface Query {
 export const norm = (s: string) => s.toLowerCase().replace(/[\s\u200C]+/g, ""); // \u200C: 메시지 안 빈 줄 자리
 
 /** 찾을 말 → 낱말들 (비교용) */
+/**
+ * 최근 검색어 목록에 하나 넣기 (3.1.0): 맨 앞에 두고, 같은 말(띄어쓰기 몇 칸이든)은 하나만, max개 넘으면 오래된 것부터 뺌
+ */
+export function pushHistory(list: readonly string[], query: string, max: number): string[] {
+	const q = query.trim().replace(/\s+/g, " ");
+	if (!q || max <= 0) return list.slice(0, Math.max(0, max));
+	return [q, ...list.filter((x) => x !== q)].slice(0, max);
+}
+
 export function tokens(q: string): string[] {
 	return [...new Set(q.trim().split(/\s+/).map(norm).filter((t) => t))];
 }
@@ -69,7 +78,12 @@ export class ChatIndex {
 	private candList: [string, number][] = [];
 
 	/** names: 설정의 '이름' 목록 (비면 키메라가 판단) */
-	constructor(private app: App, private names: () => ReadonlySet<string> = () => new Set()) {}
+	constructor(private app: App, private names: () => ReadonlySet<string> = () => new Set(), private me: () => string = () => "") {}
+
+	/** 그 말의 화자. 이름 없이 쓴 답장(화자 "")은 내 이름으로 (내 이름이 없으면 화자 없음) */
+	private who(u: Unit): string | null {
+		return u.speaker === "" ? this.me().trim() || null : u.speaker;
+	}
 
 	/** 카톡 노트에서 줄 맨 앞 "…: "로 나온 말 전부와 나온 횟수 (많이 나온 순). 설정의 이름 고르기용 */
 	get candidates(): [string, number][] {
@@ -150,7 +164,8 @@ export class ChatIndex {
 	async search(q: Query): Promise<Hit[]> {
 		await this.load();
 		const toks = tokens(q.text);
-		if (!toks.length) return [];
+		// 찾을 말 없이 기간만 고르면 그 기간 메시지를 전부 (날짜 검색, 3.1.0)
+		if (!toks.length && !q.from && !q.to) return [];
 		const out: Hit[] = [];
 		for (const f of this.app.vault.getMarkdownFiles()) {
 			if (!q.inScope(f) || f.basename === ROOM_NOTE) continue; // 채팅방 노트는 안 찾음
@@ -158,16 +173,45 @@ export class ChatIndex {
 			if (!c || (!c.kakao && !q.others)) continue;
 			if (!toks.every((t) => c.norm.includes(t))) continue;
 			for (const u of this.unitsOf(f, c)) {
-				if (q.speaker !== "" && u.speaker !== q.speaker) continue;
+				const speaker = this.who(u);
+				if (q.speaker !== "" && speaker !== q.speaker) continue;
 				if (q.from && u.date < q.from) continue;
 				if (q.to && u.date > q.to) continue;
 				if (!toks.every((t) => u.norm.includes(t))) continue;
 				// 찾은 말이 처음 나오는 줄 (긴 메시지 안쪽에서 찾았으면 그 줄로 데려가려고)
-				const at = u.lines.find((l) => toks.some((t) => norm(l.text).includes(t)))?.line ?? u.start;
-				out.push({ ...u, path: f.path, basename: f.basename, line: at });
+				const at = toks.length ? u.lines.find((l) => toks.some((t) => norm(l.text).includes(t)))?.line ?? u.start : u.start;
+				out.push({ ...u, speaker, path: f.path, basename: f.basename, line: at });
 			}
 		}
 		return out.sort((a, b) => (a.date !== b.date ? (a.date < b.date ? 1 : -1) : b.ts - a.ts || (a.path === b.path ? b.line - a.line : a.path < b.path ? 1 : -1)));
+	}
+
+	/**
+	 * 날짜로 검색 (3.1.0): 그날 대화가 있는 카톡 노트마다 그날 첫 메시지 하나.
+	 * 그날 대화가 하나도 없으면 가장 가까운 다음 날, 그것도 없으면 가장 가까운 앞 날. date는 실제로 찾은 날
+	 */
+	async dayStarts(date: string, inScope: (file: TFile) => boolean): Promise<{ date: string; hits: Hit[] }> {
+		await this.load();
+		const firsts = new Map<string, Hit>(); // "날짜\n경로" → 그날 그 노트의 첫 메시지
+		let after = "";
+		let before = "";
+		for (const f of this.app.vault.getMarkdownFiles()) {
+			if (!inScope(f) || f.basename === ROOM_NOTE) continue;
+			const c = this.files.get(f.path);
+			if (!c || !c.kakao) continue;
+			for (const u of this.unitsOf(f, c)) {
+				if (u.date > date && (!after || u.date < after)) after = u.date;
+				if (u.date < date && u.date > before) before = u.date;
+				const k = `${u.date}\n${f.path}`;
+				const cur = firsts.get(k);
+				if (!cur || u.start < cur.start) firsts.set(k, { ...u, speaker: this.who(u), path: f.path, basename: f.basename, line: u.start });
+			}
+		}
+		const pick = (d: string) => [...firsts.values()].filter((h) => h.date === d).sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
+		const exact = pick(date);
+		if (exact.length) return { date, hits: exact };
+		const near = after || before;
+		return { date: near, hits: near ? pick(near) : [] };
 	}
 }
 

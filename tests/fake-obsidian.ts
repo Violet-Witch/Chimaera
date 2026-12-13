@@ -28,6 +28,8 @@ function parseFm(text: string): any {
 }
 export class Vault {
   constructor(public root: string) {}
+  adapter = { list: async (p: string) => { const abs = path.join(this.root, p); const ns = fs.readdirSync(abs); const at = (n: string) => (p ? p + "/" + n : n);
+    return { files: ns.filter(n => !fs.statSync(path.join(abs, n)).isDirectory()).map(at), folders: ns.filter(n => fs.statSync(path.join(abs, n)).isDirectory()).map(at) }; } };
   private mk(rel: string): TAbstractFile | null {
     const abs = path.join(this.root, rel); if (!fs.existsSync(abs)) return null;
     const st = fs.statSync(abs); const f = st.isDirectory() ? new TFolder() : new TFile();
@@ -39,8 +41,10 @@ export class Vault {
   childrenOf(rel: string) { const abs = path.join(this.root, rel); return fs.readdirSync(abs).map(n => this.mk(rel ? rel + "/" + n : n)!); }
   getAbstractFileByPath(p: string) { return p === "/" ? this.mk("") : this.mk(p); }
   getRoot() { return this.mk("") as TFolder; }
+  getResourcePath(f: TFile) { return "app://local/" + encodeURI(f.path); }
   getAllLoadedFiles(): TAbstractFile[] { const out: TAbstractFile[] = []; const walk = (rel: string) => { for (const c of this.childrenOf(rel)) { if (c.name.startsWith(".")) continue; out.push(c); if (c instanceof TFolder) walk(c.path); } }; walk(""); return out; }
   getMarkdownFiles() { return this.getAllLoadedFiles().filter((f): f is TFile => f instanceof TFile && f.extension === "md"); }
+  getFiles() { return this.getAllLoadedFiles().filter((f): f is TFile => f instanceof TFile); }
   async read(f: TFile) { return fs.readFileSync(path.join(this.root, f.path), "utf8"); }
   async cachedRead(f: TFile) { return this.read(f); }
   async modify(f: TFile, d: string) { fs.writeFileSync(path.join(this.root, f.path), d); log.push("수정 " + f.path); }
@@ -61,11 +65,13 @@ export class App { vault: Vault; metadataCache: any; fileManager: any; workspace
       fileToLinktext: (f: TFile) => { const same = vault.getMarkdownFiles().filter(x => x.basename === f.basename); return same.length > 1 ? f.path.replace(/\.md$/, "") : f.basename; },
       getFirstLinkpathDest: (lp: string) => vault.getMarkdownFiles().find(x => x.path.replace(/\.md$/, "") === lp) ?? vault.getMarkdownFiles().find(x => x.basename === lp) ?? null,
     };
-    this.fileManager = { trashFile: async (f: TFile) => { fs.rmSync(path.join(root, f.path)); log.push("휴지통 " + f.path); },
-      generateMarkdownLink: (f: TFile, _from: string, sub = "", alias = "") => `[[${this.metadataCache.fileToLinktext(f)}${sub}${alias ? "|" + alias : ""}]]` }; } }
+    this.fileManager = { trashFile: async (f: TFile) => { const abs = path.join(root, f.path); if (fs.statSync(abs).isDirectory()) fs.rmdirSync(abs); else fs.rmSync(abs); log.push("휴지통 " + f.path); },
+      generateMarkdownLink: (f: TFile, from: string, sub = "", alias = "") => `[[${f.path === from && sub ? "" : this.metadataCache.fileToLinktext(f)}${sub}${alias ? "|" + alias : ""}]]` }; } }
 export class Plugin { manifest = { id: "chimaera" }; data: any = null; constructor(public app: App) {}
   async loadData() { return this.data; } async saveData(d: any) { this.data = JSON.parse(JSON.stringify(d)); }
+  cleanups: (() => void)[] = []; register(fn: () => void) { this.cleanups.push(fn); }
   addSettingTab() {} addRibbonIcon() {} registerEvent() {} addCommand() {} registerView() {} registerMarkdownPostProcessor() {} registerMarkdownCodeBlockProcessor() {} }
 export class PluginSettingTab {}
 export class ItemView { constructor(public leaf: any) {} } export class MarkdownView {} export class WorkspaceLeaf {}
 export function addIcon(..._a: any[]) {} export class Modal {} export class Setting {} export class Menu {}
+export class FuzzySuggestModal<T> { constructor(public app: any) {} setPlaceholder(_s: string) {} open() {} close() {} }

@@ -25,12 +25,15 @@ export class ChimaeraSearchView extends ItemView {
 	private hits: Hit[] = [];
 	private needle = "";
 	private inputEl!: HTMLInputElement;
+	private historyEl!: HTMLElement;
 	private condEl!: HTMLDetailsElement;
 	private summaryEl!: HTMLElement;
 	private speakerEl!: HTMLSelectElement;
 	private othersEl!: HTMLInputElement;
 	private fromEl!: HTMLInputElement;
 	private toEl!: HTMLInputElement;
+	private dayEl!: HTMLInputElement;
+	private rooms = new Map<string, string>(); // 날짜로 검색 결과에 붙일 채팅방 이름 (노트 경로 → 이름)
 	private countEl!: HTMLElement;
 	private listEl!: HTMLElement;
 	private expanded = new Set<string>();
@@ -101,8 +104,14 @@ export class ChimaeraSearchView extends ItemView {
 			if (e.key === "Enter") {
 				window.clearTimeout(this.timer);
 				this.run(false);
+				this.plugin.addSearchHistory(this.st.query);
 			}
 		});
+		// 입력 칸을 떠나면(다른 곳을 누르거나 모바일 키보드를 닫으면) 그 검색어를 기록
+		this.inputEl.addEventListener("blur", () => this.plugin.addSearchHistory(this.st.query));
+
+		// 최근 검색어 (3.1.0): 조건 줄 바로 위. 누르면 그 말로 다시 찾고, ×로 하나씩 지움
+		this.historyEl = top.createDiv({ cls: "chimaera-sv-history" });
 
 		this.condEl = top.createEl("details", { cls: "chimaera-sv-cond" });
 		this.summaryEl = this.condEl.createEl("summary");
@@ -162,6 +171,16 @@ export class ChimaeraSearchView extends ItemView {
 			this.syncInputs();
 			this.run(false);
 		});
+		body.createDiv({ cls: "chimaera-sv-hint", text: "찾을 말 없이 기간만 고르면 그 기간 메시지를 전부 보여 줍니다." });
+
+		// 날짜로 검색 (3.1.0): 날짜를 고르면 그날 첫 메시지로. 채팅방이 여럿이면 목록에서 고름
+		body.createDiv({ cls: "chimaera-sv-label", text: "날짜로 검색" });
+		const day = body.createDiv({ cls: "chimaera-sv-dates" });
+		this.dayEl = day.createEl("input", { type: "date" });
+		const goBtn = day.createEl("button", { text: "검색", cls: "chimaera-sv-clear" });
+		const go = () => { if (this.dayEl.value) void this.goToDay(this.dayEl.value); };
+		this.dayEl.addEventListener("change", go);
+		goBtn.addEventListener("click", go);
 
 		this.countEl = root.createDiv({ cls: "chimaera-sv-count" });
 		this.listEl = root.createDiv({ cls: "chimaera-sv-list" });
@@ -175,10 +194,66 @@ export class ChimaeraSearchView extends ItemView {
 
 		this.fillSpeakers();
 		this.syncInputs();
+		this.showHistory();
 		await this.plugin.chatIndex.load();
 		this.fillSpeakers();
 		this.ready = true;
 		await this.run(true);
+	}
+
+	/** 최근 검색어 칩을 다시 그림 (기록이 바뀌거나 설정을 바꿨을 때) */
+	showHistory() {
+		const box = this.historyEl;
+		if (!box) return;
+		box.empty();
+		const list = this.plugin.searchHistory();
+		box.toggleClass("is-empty", list.length === 0);
+		for (const q of list) {
+			const chip = box.createDiv({ cls: "chimaera-sv-chip", attr: { title: q } });
+			chip.createSpan({ cls: "chimaera-sv-chip-text", text: q });
+			const x = chip.createSpan({ cls: "chimaera-sv-chip-x", text: "×", attr: { "aria-label": "이 검색어 지우기" } });
+			x.addEventListener("mousedown", (e) => e.preventDefault()); // 입력 칸 blur로 지금 말이 기록되지 않게
+			x.addEventListener("click", (e) => {
+				e.stopPropagation();
+				this.plugin.removeSearchHistory(q);
+			});
+			chip.addEventListener("mousedown", (e) => e.preventDefault());
+			chip.addEventListener("click", () => {
+				window.clearTimeout(this.timer);
+				this.st.query = q;
+				this.inputEl.value = q;
+				this.run(false);
+				this.plugin.addSearchHistory(q);
+			});
+		}
+	}
+
+	/** 날짜로 검색: 그날 대화가 있는 노트가 하나면 바로 데려가고, 여럿이면 채팅방마다 한 줄씩 보여 줌 */
+	async goToDay(value: string) {
+		const date = inputDate(value);
+		if (!date) return;
+		const { date: found, hits } = await this.plugin.chatIndex.dayStarts(date, (f) => this.plugin.inSearchScope(f));
+		this.runId++; // 진행 중인 검색 결과가 덮어쓰지 않게
+		if (!hits.length) {
+			this.hits = [];
+			this.listEl.empty();
+			this.countEl.setText("카톡 대화가 있는 날이 없습니다.");
+			return;
+		}
+		this.rooms = await this.plugin.roomLabels(hits.map((h) => h.path));
+		const moved = found !== date ? `${date}에는 대화가 없어 가장 가까운 날(${found})로 ` : "";
+		if (hits.length === 1) {
+			this.countEl.setText(moved ? `${moved}데려갔습니다.` : "");
+			await this.plugin.jumpTo(hits[0], "");
+			return;
+		}
+		this.hits = hits;
+		this.needle = "";
+		this.st.shown = PAGE;
+		this.listEl.empty();
+		this.countEl.setText(`${moved}${found} 대화가 있는 채팅방 ${hits.length}곳`);
+		for (const h of hits) this.item(h, this.rooms.get(h.path));
+		this.contentEl.scrollTop = 0;
 	}
 
 	/** 노트가 바뀌었을 때 화자 목록 다시 (검색은 사용자가 다시 할 때만) */
@@ -220,7 +295,7 @@ export class ChimaeraSearchView extends ItemView {
 		this.updateSummary();
 		this.app.workspace.requestSaveLayout();
 		const q = this.st.query.trim();
-		if (!q) {
+		if (!q && !this.st.from && !this.st.to) {
 			this.hits = [];
 			this.countEl.setText("");
 			this.listEl.empty();
@@ -261,14 +336,18 @@ export class ChimaeraSearchView extends ItemView {
 		}
 	}
 
-	private item(h: Hit) {
+	private item(h: Hit, room?: string) {
 		const el = this.listEl.createDiv({ cls: "chimaera-sv-item" });
 		const meta = el.createDiv({ cls: "chimaera-sv-meta" });
-		meta.createSpan({ cls: "chimaera-sv-who", text: h.speaker ?? "화자 없음" });
+		if (room) meta.createSpan({ cls: "chimaera-sv-who", text: room });
+		else meta.createSpan({ cls: "chimaera-sv-who", text: h.speaker ?? "화자 없음" });
 		meta.createSpan({ cls: "chimaera-sv-date", text: h.date });
 		meta.createSpan({ cls: "chimaera-sv-file", text: h.basename, attr: { title: h.path } });
 		highlight(el.createDiv({ cls: "chimaera-sv-preview" }), h.text.replace(/\n+/g, " "), this.needle);
-		el.addEventListener("click", () => this.plugin.jumpTo(h, this.needle));
+		el.addEventListener("click", () => {
+			if (this.needle) this.plugin.addSearchHistory(this.needle);
+			this.plugin.jumpTo(h, this.needle);
+		});
 	}
 
 	async onClose() {
