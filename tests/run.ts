@@ -19,7 +19,7 @@ import { buildNote, layoutPath, relink, splitNote, subDate } from "../src/respli
 import { addBookmarkLine, bookmarkKey, cleanBookmarkName, defaultBookmarkName, sortBookmarks } from "../src/bookmarks";
 import { EXAMPLE_LANG, parseExample } from "../src/example";
 import { paintColors, paintSpeaker } from "../src/bubbles";
-import { MIMIC_KAKAO, hexColor, isMimicThemePath, kakaoColors, readMimicTheme } from "../src/mimic";
+import { MIMIC_KAKAO, MIMIC_MEMO, hexColor, isMimicThemePath, kakaoColors, pickMimicLook, readMimicTheme } from "../src/mimic";
 import { CHAT_ROOT, DEFAULT_LOOK, LAST_CUSTOM, cleanLook, cleanSavedLooks, dropSavedLook, putSavedLook, renameSavedLook, fontCss, lookColors, lookFromMimic, lookPalette, mapSelector, mimicCssToChimaera, scopeChatCss } from "../src/theme";
 import { guideText } from "../src/guide";
 import { blockIdOf, settleScroll, watchBlockLinks } from "../src/follow";
@@ -669,18 +669,23 @@ async function plugin() {
 		check("빈 색은 미믹 기본색, 시스템 모드는 지금 화면 따라", JSON.stringify(kakaoColors({ mode: "system", mine: "#123456" }, true)) === JSON.stringify({ bg: MIMIC_KAKAO.dark.bg, mine: "#123456", other: MIMIC_KAKAO.dark.other })
 			&& kakaoColors({ mode: "light" }, true).other === "#ffffff" && kakaoColors(null, false).bg === "#bacee0");
 		check("미믹에서 배경 투명이면 배경색 없음", kakaoColors({ mode: "light", transparent: true, bg: "#123456" }, false).bg === "" && kakaoColors({ transparent: true }, false).mine === "#fee500");
-		const theme = `// 손으로 고친 테마\n{ "type": "mimic-theme", "name": "봄", "skins": { "kakao": { "mode": "light", "bg": "#ffeeee", "mine": "#ff88aa", }, "memo": {} } }`;
-		check("테마 파일: 주석·끝 쉼표 읽고 카톡 겉모양만", JSON.stringify(readMimicTheme(theme, "mimic-themes/봄.json")) === '{"name":"봄","look":{"mode":"light","bg":"#ffeeee","mine":"#ff88aa"}}');
-		check("카톡 겉모양 없는 테마·미믹 파일 아닌 것은 null", readMimicTheme('{"type":"mimic-theme","skins":{"memo":{}}}', "a.json") === null && readMimicTheme('{"skins":{"kakao":{}}}', "a.json") === null && readMimicTheme("{", "a.json") === null);
+		const theme = `// 손으로 고친 테마\n{ "type": "mimic-theme", "name": "봄", "skins": { "kakao": { "mode": "dark", "mine": "#000000" }, "memo": { "mode": "light", "bg": "#ffeeee", "mine": "#ff88aa", "memo": "#abcdef", }, } }`;
+		check("테마 파일: 주석·끝 쉼표 읽고 메모장 겉모양을 먼저", JSON.stringify(readMimicTheme(theme, "mimic-themes/봄.json")) === '{"name":"봄","look":{"mode":"light","bg":"#ffeeee","mine":"#ff88aa","memo":"#abcdef"}}');
+		check("메모장 겉모양이 없으면 카톡 겉모양", JSON.stringify(readMimicTheme('{"type":"mimic-theme","name":"카","skins":{"kakao":{"mode":"dark"},"eta":{}}}', "a.json")) === '{"name":"카","look":{"mode":"dark"}}'
+			&& pickMimicLook({ memo: [], kakao: { a: 1 } })?.a === 1 && pickMimicLook(null) === null);
+		check("둘 다 없는 테마·미믹 파일 아닌 것은 null", readMimicTheme('{"type":"mimic-theme","skins":{"eta":{}}}', "a.json") === null && readMimicTheme('{"skins":{"memo":{}}}', "a.json") === null && readMimicTheme("{", "a.json") === null);
 		check("테마 폴더 바로 안 .json만", isMimicThemePath("mimic-themes/봄.json") && !isMimicThemePath("mimic-themes/내보내기/봄.json") && !isMimicThemePath("다른/봄.json"));
 		freshVault();
 		wr("mimic-themes/봄.json", theme);
 		wr("mimic-themes/내보내기/묶음.json", theme);
-		wr("mimic-themes/메모만.json", '{"type":"mimic-theme","name":"메모","skins":{"memo":{}}}');
+		wr("mimic-themes/에타만.json", '{"type":"mimic-theme","name":"에타","skins":{"eta":{}}}');
 		const pl = await plugin();
-		(pl.app as any).plugins = { plugins: { "mimic-style": { settings: { skins: { kakao: { look: { mode: "dark", other: "#334455" } } } } } } };
-		const looks = await pl.mimicLooks();
-		check("테마 목록: 키메라 기본, 미믹 기본 라이트·다크, 미믹 카톡 탭, 테마 파일", JSON.stringify(looks.map((l: any) => l.label)) === JSON.stringify(["키메라 기본 (옵시디언 테마 색)", "미믹 기본 (라이트)", "미믹 기본 (다크)", "미믹 카톡 탭에서 지금 쓰는 겉모양", "테마: 봄"]), JSON.stringify(looks.map((l: any) => l.label)));
+		(pl.app as any).plugins = { plugins: { "mimic-style": { settings: { skins: { kakao: { look: { mode: "dark", other: "#334455" } }, memo: { look: { mode: "light", other: "#556677" } } } } } } };
+		let looks = await pl.mimicLooks();
+		check("테마 목록: 키메라 기본, 미믹 기본 라이트·다크, 미믹 메모장 탭, 테마 파일", JSON.stringify(looks.map((l: any) => l.label)) === JSON.stringify(["키메라 기본 (옵시디언 테마 색)", "미믹 기본 (라이트)", "미믹 기본 (다크)", "미믹 메모장 탭에서 지금 쓰는 겉모양", "테마: 봄"]) && looks[3].look.other === "#556677", JSON.stringify(looks.map((l: any) => l.label)));
+		(pl.app as any).plugins.plugins["mimic-style"].settings.skins.memo = undefined;
+		looks = await pl.mimicLooks();
+		check("미믹 메모장 탭 값이 없으면 카톡 탭", looks[3].label === "미믹 카톡 탭에서 지금 쓰는 겉모양" && looks[3].look.other === "#334455");
 		pl.settings.bubbleSpeakerColors = { 달: "#000000" };
 		await pl.useMimicLook(looks[4].id, looks[4].label, looks[4].look);
 		const s = pl.settings;
@@ -694,7 +699,7 @@ async function plugin() {
 	console.log("테마 탭");
 	{
 		check("저장된 값이 이상하면 기본값", JSON.stringify(cleanLook({ mode: "보라", bubble: 3, css: 1, transparent: "yes" })) === JSON.stringify(DEFAULT_LOOK) && cleanLook({ mode: "dark", bubble: "outline" }).bubble === "outline");
-		check("모드가 비면 옵시디언 테마 색, 시스템이면 지금 화면 따라", lookPalette("", true) === null && lookPalette("system", true)?.bg === "#2a2d31" && lookPalette("system", false)?.bg === "#bacee0" && lookPalette("dark", false)?.other === "#3b3f45");
+		check("모드가 비면 옵시디언 테마 색, 아니면 미믹 메모장 기본색 (시스템은 지금 화면 따라)", lookPalette("", true) === null && lookPalette("system", true)?.bg === "#1f1f1f" && lookPalette("system", false)?.bg === "#f4f1ea" && lookPalette("dark", false)?.other === "#333335" && lookPalette("light", true) === MIMIC_MEMO.light);
 		const none = { bg: "", mine: "", other: "" };
 		check("고른 색만, 배경 없음·카톡 모드면 상자 배경색은 비움", JSON.stringify(lookColors({ ...DEFAULT_LOOK, mode: "light" }, { ...none, mine: "#123456", bg: "#abcdef" })) === JSON.stringify({ bg: "", mine: "#123456", other: "" })
 			&& lookColors(DEFAULT_LOOK, { ...none, bg: "#abcdef" }).bg === "#abcdef" && lookColors({ ...DEFAULT_LOOK, transparent: true }, { ...none, bg: "#abcdef" }).bg === ""
@@ -712,6 +717,11 @@ async function plugin() {
 			&& mapSelector(".chimaera-chat > .chimaera-msg") === `body ${R} > .chimaera-msg`, mapSelector(".mimic-block .mimic-kakao .mimic-kakao-bubble"));
 		check("미믹 날짜 칩(날짜 칸 안의 span)은 키메라 날짜 칸 자체로, 첫 말 줄은 이어진 말이 아닌 줄로",
 			mapSelector(".mimic-kakao-date span") === `body ${R} :is(.chimaera-chat-day, .chimaera-chat-month)` && mapSelector(".mimic-kakao-row.is-first .mimic-kakao-bubble") === `body ${R} .chimaera-msg:not(.is-follow) .chimaera-bubble`);
+		check("미믹 메모장 이름도 키메라 이름으로, 둥근 모양 표시도", mapSelector(".mimic-block-memo .mimic-memo-row.is-mine .mimic-memo-bubble") === `body ${R} .chimaera-msg.is-mine .chimaera-bubble`
+			&& mapSelector("&.is-round .mimic-memo .mimic-memo-name") === `body.chimaera-round ${R} .chimaera-msg-name`
+			&& mapSelector(".mimic-memo-date span") === `body ${R} :is(.chimaera-chat-day, .chimaera-chat-month)`
+			&& mapSelector(".mimic-memo-row.is-first .mimic-memo-bubble") === `body ${R} .chimaera-msg:not(.is-follow) .chimaera-bubble`, mapSelector("&.is-round .mimic-memo .mimic-memo-name"));
+		check("메모 상자는 키메라에 없어서 그대로 (아무 데도 안 먹음)", mapSelector(".mimic-memo-note") === `body ${R} .mimic-memo-note` && (mimicCssToChimaera(".mimic-memo { --mm-mine: #f00; }") ?? "").includes(`body ${R} { --mm-mine: #f00; }`));
 		check("사람마다 꾸미기·키메라에 없는 것", mapSelector('[data-name="외계인"] .mimic-kakao-bubble') === `body ${R} [data-name="외계인"] .chimaera-bubble` && mapSelector(".mimic-kakao-avatar") === `body ${R} .mimic-kakao-avatar`);
 		const tr = mimicCssToChimaera(`.mimic-kakao { --mk-mine: #f00; background-image: none; }\n.mimic-kakao-date span, .mimic-kakao-notice span { padding: 0; }\n@media (max-width: 400px) { .mimic-kakao-bubble { font-size: 12px; } }\n--mk-name: red;`) ?? "";
 		check("규칙마다: 여러 선택자, @media 안쪽, 맨 바깥 선언", tr.includes(`body ${R} { --mk-mine: #f00; background-image: none; }`) && tr.includes(`body ${R} :is(.chimaera-chat-day, .chimaera-chat-month),\nbody ${R} .mimic-kakao-notice span {`) && tr.includes(`@media (max-width: 400px) {\nbody ${R} .chimaera-bubble {`) && tr.includes(`body ${R} { --mk-name: red; }`), tr);

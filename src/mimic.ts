@@ -1,6 +1,7 @@
-// 미믹 테마 읽기 (3.1.0): 미믹(카톡 짤 플러그인)의 카톡 겉모양을 읽음. 테마 탭(theme.ts)이 이 값을 옮겨 씀
+// 미믹 테마 읽기 (3.1.0): 미믹(카톡 짤 플러그인)의 겉모양을 읽음. 테마 탭(theme.ts)이 이 값을 옮겨 씀
+// 3.3.0: 메모장 겉모양을 먼저 읽음 (말풍선이 키메라와 거의 같고 모양이 셋). 메모장 칸이 없는 테마는 카톡 겉모양
 //
-// 미믹 테마는 볼트의 mimic-themes 폴더 바로 안 .json 파일 ({ type: "mimic-theme", skins: { kakao: {…} } }).
+// 미믹 테마는 볼트의 mimic-themes 폴더 바로 안 .json 파일 ({ type: "mimic-theme", skins: { memo: {…}, kakao: {…} } }).
 // 미믹이 깔려 있지 않아도 파일만 있으면 읽음. 한 번 옮겨 적을 뿐이라 미믹 테마를 고쳐도 키메라 겉모양은 그대로
 
 export const MIMIC_THEME_FOLDER = "mimic-themes";
@@ -17,6 +18,12 @@ export interface ChatColors {
 export const MIMIC_KAKAO: Record<"light" | "dark", ChatColors> = {
 	light: { bg: "#bacee0", mine: "#fee500", other: "#ffffff" },
 	dark: { bg: "#2a2d31", mine: "#fee500", other: "#3b3f45" },
+};
+
+/** 미믹 메모장 기본색 (미믹 styles.css의 .mimic-memo 라이트·다크). 테마 탭 모드의 기본색 (3.3.0) */
+export const MIMIC_MEMO: Record<"light" | "dark", ChatColors> = {
+	light: { bg: "#f4f1ea", mine: "#ffd84d", other: "#ffffff" },
+	dark: { bg: "#1f1f1f", mine: "#ffd84d", other: "#333335" },
 };
 
 /** 테마 파일인지: mimic-themes 폴더 바로 안의 .json */
@@ -50,7 +57,17 @@ export function kakaoColors(look: any, dark: boolean): ChatColors {
 	};
 }
 
-/** 미믹 테마 파일에서 이름과 카톡 겉모양. 미믹 테마가 아니거나 카톡 겉모양이 없으면 null */
+/** 미믹 설정·테마의 겉모양 묶음에서 키메라가 쓸 것: 메모장, 없으면 카톡 */
+export function pickMimicLook(skins: any): any | null {
+	if (!skins || typeof skins !== "object") return null;
+	for (const k of ["memo", "kakao"]) {
+		const v = skins[k];
+		if (v && typeof v === "object" && !Array.isArray(v)) return v;
+	}
+	return null;
+}
+
+/** 미믹 테마 파일에서 이름과 겉모양 (메모장, 없으면 카톡). 미믹 테마가 아니거나 둘 다 없으면 null */
 export function readMimicTheme(text: string, path: string): { name: string; look: any } | null {
 	let o: any;
 	try {
@@ -59,8 +76,8 @@ export function readMimicTheme(text: string, path: string): { name: string; look
 		return null;
 	}
 	if (!o || o.type !== "mimic-theme") return null;
-	const look = o.skins && typeof o.skins === "object" ? o.skins.kakao : null;
-	if (!look || typeof look !== "object") return null;
+	const look = pickMimicLook(o.skins);
+	if (!look) return null;
 	const name = typeof o.name === "string" && o.name.trim() ? o.name.trim() : path.replace(/^.*\//, "").replace(/\.json$/i, "");
 	return { name, look };
 }

@@ -43,7 +43,7 @@ import { Character, InlineRecord, applyBottom, applyInline, hasOurMarks, removeA
 import { P_INDEX, hasOldMarks, isKakaoFile, migrate, readProps, setProps, splitFrontmatter } from "./marks";
 import { Picked, checkFolder, folderIn, inheritedFrom, keepFolders, outside, setDeep, uncheckFolder } from "./folders";
 import { BubbleOptions, bubbleProcessor, textOn } from "./bubbles";
-import { ChatColors, MIMIC_PLUGIN_ID, isMimicThemePath, readMimicTheme } from "./mimic";
+import { ChatColors, MIMIC_PLUGIN_ID, isMimicThemePath, pickMimicLook, readMimicTheme } from "./mimic";
 import { ChatLook, DEFAULT_LOOK, FONT_EXT, FONT_FOLDER, LAST_CUSTOM, LookMode, SAVED_PREFIX, SavedLook, cleanLook, cleanSavedLooks, dropSavedLook, fontLabel, lookColors, lookFromMimic, lookPalette, lookStyle, putSavedLook, renameSavedLook, sameLook } from "./theme";
 import { ChatIndex, Hit, pushHistory, tokenRegex, tokens } from "./search";
 import { ChimaeraSearchView, SEARCH_VIEW } from "./searchView";
@@ -489,7 +489,7 @@ export default class Chimaera extends Plugin {
 		document.body?.removeClass("chimaera-has-bg");
 		document.body?.style.removeProperty("--chimaera-chat-bg");
 		document.body?.style.removeProperty("--chimaera-chat-fg");
-		document.body?.removeClass("chimaera-outline", "chimaera-kakao", "chimaera-is-dark", "chimaera-is-light", "chimaera-is-transparent");
+		document.body?.removeClass("chimaera-outline", "chimaera-round", "chimaera-kakao", "chimaera-is-dark", "chimaera-is-light", "chimaera-is-transparent");
 		document.body?.style.removeProperty("--mimic-bg-user");
 		this.lookEl?.remove();
 	}
@@ -534,6 +534,7 @@ export default class Chimaera extends Plugin {
 		const l = this.settings.bubbleLook;
 		// 미믹 바깥 상자의 표시(is-dark 등)를 body에. 테마 CSS가 이 이름으로 바뀌어 들어옴
 		body.toggleClass("chimaera-outline", on && l.bubble === "outline");
+		body.toggleClass("chimaera-round", on && l.bubble === "fill"); // 미믹 메모장 CSS의 .is-round
 		body.toggleClass("chimaera-kakao", on && !!l.mode);
 		body.toggleClass("chimaera-is-dark", on && l.mode === "dark");
 		body.toggleClass("chimaera-is-light", on && l.mode === "light");
@@ -556,7 +557,7 @@ export default class Chimaera extends Plugin {
 		return this.app.vault.getFiles().filter((f) => f.path.startsWith(FONT_FOLDER + "/") && FONT_EXT.test(f.path)).sort((a, b) => a.path.localeCompare(b.path));
 	}
 
-	/** 테마 목록: 키메라 기본, 미믹 기본 라이트·다크, 미믹 카톡 탭에서 지금 쓰는 것, mimic-themes 폴더의 테마 파일 */
+	/** 테마 목록: 키메라 기본, 미믹 기본 라이트·다크, 미믹 메모장(없으면 카톡) 탭에서 지금 쓰는 것, mimic-themes 폴더의 테마 파일 */
 	async mimicLooks(): Promise<{ id: string; label: string; look: any }[]> {
 		const out: { id: string; label: string; look: any }[] = [
 			{ id: "chimaera", label: "키메라 기본 (옵시디언 테마 색)", look: null },
@@ -564,8 +565,10 @@ export default class Chimaera extends Plugin {
 			{ id: "default:dark", label: "미믹 기본 (다크)", look: { mode: "dark" } },
 		];
 		const mimic = (this.app as any).plugins?.plugins?.[MIMIC_PLUGIN_ID];
-		const tab = mimic?.settings?.skins?.kakao?.look;
-		if (tab && typeof tab === "object") out.push({ id: "tab", label: "미믹 카톡 탭에서 지금 쓰는 겉모양", look: tab });
+		const sk = mimic?.settings?.skins;
+		const memoTab = pickMimicLook({ memo: sk?.memo?.look });
+		const tab = memoTab ?? pickMimicLook({ kakao: sk?.kakao?.look });
+		if (tab) out.push({ id: "tab", label: memoTab ? "미믹 메모장 탭에서 지금 쓰는 겉모양" : "미믹 카톡 탭에서 지금 쓰는 겉모양", look: tab });
 		const files = this.app.vault.getFiles().filter((f) => isMimicThemePath(f.path)).sort((a, b) => a.path.localeCompare(b.path));
 		for (const f of files) {
 			try {
@@ -3676,7 +3679,7 @@ class ChimaeraSettingTab extends PluginSettingTab {
 		};
 		el.createEl("p", {
 			cls: "setting-item-description",
-			text: "말풍선 화면의 겉모양을 미믹 카톡 탭처럼 정합니다. 미믹 테마를 고르면 그 값을 한 번 옮겨 오고, 그 뒤로는 키메라 설정에만 남습니다.",
+			text: "말풍선 화면의 겉모양을 미믹 메모장 탭처럼 정합니다. 미믹 테마를 고르면 메모장 겉모양(없으면 카톡 겉모양)을 한 번 옮겨 오고, 그 뒤로는 키메라 설정에만 남습니다. 메모 상자 색·줄 색은 옮기지 않습니다.",
 		});
 		const themeRow = new Setting(el).setName("테마");
 		themeRow.addDropdown((d) => {
@@ -3728,7 +3731,7 @@ class ChimaeraSettingTab extends PluginSettingTab {
 			.addToggle((t) => t.setValue(s.bubbleThemeFont).onChange(async (v) => { s.bubbleThemeFont = v; await save(); }));
 
 		new Setting(el).setName("모양").setHeading();
-		const modeNames: Record<LookMode, string> = { "": "옵시디언 테마 색", system: "카톡 색 (옵시디언 따라 라이트·다크)", light: "카톡 색 (라이트)", dark: "카톡 색 (다크)" };
+		const modeNames: Record<LookMode, string> = { "": "옵시디언 테마 색", system: "미믹 색 (옵시디언 따라 라이트·다크)", light: "미믹 색 (라이트)", dark: "미믹 색 (다크)" };
 		new Setting(el)
 			.setName("모드")
 			.setDesc("아래에서 색을 고르지 않은 칸에 쓰는 기본색입니다.")
@@ -3771,7 +3774,7 @@ class ChimaeraSettingTab extends PluginSettingTab {
 		const css = new Setting(el).setName("추가 CSS").setClass("chimaera-css");
 		const cssState = () => (pl.lookCss().badCss
 			? "괄호가 맞지 않거나 @import가 있어 적용하지 않았습니다."
-			: "말풍선 화면 안에만 적용됩니다. 미믹 카톡용 CSS도 키메라 이름으로 바꿔 씁니다.");
+			: "말풍선 화면 안에만 적용됩니다. 미믹 메모장·카톡용 CSS도 키메라 이름으로 바꿔 씁니다.");
 		css.setDesc(cssState());
 		css.addTextArea((t) => {
 			t.setPlaceholder(".chimaera-bubble { border-radius: 4px; }").setValue(l.css).onChange(async (v) => {

@@ -1,10 +1,11 @@
 // 테마 탭 (3.1.0): 미믹 카톡 탭처럼 말풍선 겉모양을 정함
+// 3.3.0: 미믹 메모장 겉모양을 옮겨 옴 (메모 상자·줄 색·상대 프로필은 키메라에 없어서 안 옮김)
 //
-// 값은 미믹 카톡 겉모양(LookValues)과 같은 꼴이라 미믹 테마를 그대로 옮겨 올 수 있음.
+// 값은 미믹 겉모양(LookValues)과 같은 꼴이라 미믹 테마를 그대로 옮겨 올 수 있음.
 // 색 세 가지와 글자 크기는 예전부터 있던 설정(bubbleMineColor 등)에 그대로 두고, 나머지만 bubbleLook에.
-// 고른 색이 없는 칸은 모드가 정함: 모드가 비면 옵시디언 테마 색, 아니면 미믹 카톡 기본색(styles.css)과 테마 CSS
+// 고른 색이 없는 칸은 모드가 정함: 모드가 비면 옵시디언 테마 색, 아니면 미믹 메모장 기본색(styles.css)과 테마 CSS
 
-import { ChatColors, MIMIC_KAKAO, hexColor } from "./mimic";
+import { ChatColors, MIMIC_MEMO, hexColor } from "./mimic";
 
 export type LookMode = "" | "system" | "light" | "dark";
 
@@ -99,7 +100,7 @@ export function sameLook(a: Omit<SavedLook, "name">, b: Omit<SavedLook, "name">)
 /** 색을 고르지 않은 칸에 쓸 기본색. 모드가 비면 null (옵시디언 테마 색) */
 export function lookPalette(mode: LookMode, dark: boolean): ChatColors | null {
 	if (!mode) return null;
-	return MIMIC_KAKAO[mode === "system" ? (dark ? "dark" : "light") : mode];
+	return MIMIC_MEMO[mode === "system" ? (dark ? "dark" : "light") : mode];
 }
 
 /**
@@ -114,7 +115,7 @@ export function lookColors(look: ChatLook, picked: ChatColors, _dark = false): C
 	};
 }
 
-/** 미믹 카톡 겉모양 → 키메라 값. 글꼴은 가져올 때만, 배율은 70~130%에 맞춰 5% 단위로 */
+/** 미믹 메모장(또는 카톡) 겉모양 → 키메라 값. 메모장의 둥근 모양(round)은 키메라 채움. 글꼴은 가져올 때만, 배율은 70~130%에 맞춰 5% 단위로 */
 export function lookFromMimic(l: any, withFont: boolean, oldFont: string): { look: Omit<ChatLook, "theme">; colors: ChatColors; scale: number | null } {
 	const o = l && typeof l === "object" ? l : {};
 	const font = typeof o.font === "string" && (o.font === "" || o.font === "@mimic" || /^(file|name):./.test(o.font)) ? o.font : "";
@@ -164,8 +165,9 @@ export function fontLabel(font: string): string {
 
 // ── 추가 CSS
 //
-// 미믹은 추가 CSS를 .mimic-block.mimic-block-kakao { … } 안에 넣고, 그 안에서 &는 바깥 상자(.mimic-block)임.
-// 바깥 상자에는 모드·모양 표시(is-dark, is-light, is-outline, is-transparent)가 붙고, 그 안의 .mimic-kakao가 짤 바탕.
+// 미믹은 추가 CSS를 .mimic-block.mimic-block-kakao { … } (메모장은 -memo) 안에 넣고, 그 안에서 &는 바깥 상자(.mimic-block)임.
+// 바깥 상자에는 모드·모양 표시(is-dark, is-light, is-outline, is-round, is-transparent)가 붙고, 그 안의 .mimic-kakao·.mimic-memo가 짤 바탕.
+// 메모장 이름(.mimic-memo-row 등)도 카톡 이름과 똑같이 바꿈 (3.3.0). 메모 상자(.mimic-memo-note)는 키메라에 없어서 그대로 둠
 // 키메라에서는
 //   바깥 상자 → body (표시는 body.chimaera-is-dark 등, 테마 탭 값으로 붙음)
 //   짤 바탕 → 말풍선이 있는 노트의 읽기 화면 (예시 말풍선은 그 상자). 메시지마다 상자가 따로라 바탕을 여기에 칠해야 무늬가 안 끊김
@@ -181,15 +183,16 @@ const STATE: [RegExp, string][] = [
 	[/\.is-light(?![\w-])/g, ".chimaera-is-light"],
 	[/\.is-outline(?![\w-])/g, ".chimaera-outline"],
 	[/\.is-transparent(?![\w-])/g, ".chimaera-is-transparent"],
+	[/\.is-round(?![\w-])/g, ".chimaera-round"],
 ];
 const PART: [RegExp, string][] = [
-	[/\.mimic-kakao-row(?![\w-])/g, ".chimaera-msg"],
-	[/\.mimic-kakao-bubble(?![\w-])/g, ".chimaera-bubble"],
-	[/\.mimic-kakao-name(?![\w-])/g, ".chimaera-msg-name"],
-	[/\.mimic-kakao-date(?![\w-])/g, CHIP],
+	[/\.mimic-(?:kakao|memo)-row(?![\w-])/g, ".chimaera-msg"],
+	[/\.mimic-(?:kakao|memo)-bubble(?![\w-])/g, ".chimaera-bubble"],
+	[/\.mimic-(?:kakao|memo)-name(?![\w-])/g, ".chimaera-msg-name"],
+	[/\.mimic-(?:kakao|memo)-date(?![\w-])/g, CHIP],
 ];
-const IS_BLOCK = /(^&|\.mimic-block(?:-kakao)?(?![\w-]))/;
-const IS_ROOT = /\.(?:mimic-kakao|mimic|chimaera-chat)(?![\w-])/;
+const IS_BLOCK = /(^&|\.mimic-block(?:-kakao|-memo)?(?![\w-]))/;
+const IS_ROOT = /\.(?:mimic-kakao|mimic-memo|mimic|chimaera-chat)(?![\w-])/;
 
 /** 괄호·따옴표 밖의 sep으로 자름 */
 function splitTop(s: string, sep: string): string[] {
@@ -249,7 +252,7 @@ function compounds(sel: string): { comb: string; comp: string }[] {
 	return out;
 }
 
-/** 미믹 카톡 선택자 하나 → 키메라 선택자 */
+/** 미믹 카톡·메모장 선택자 하나 → 키메라 선택자 */
 export function mapSelector(sel: string): string {
 	const parts = compounds(sel.trim());
 	if (!parts.length) return sel;
@@ -258,7 +261,7 @@ export function mapSelector(sel: string): string {
 	let rest = parts;
 	const bi = parts.findIndex((p) => IS_BLOCK.test(p.comp));
 	if (bi >= 0) {
-		let pre = parts.slice(0, bi + 1).map((p) => p.comp.replace(/^(?:body|html)(?![\w-])/, "").replace(/&/g, "").replace(/\.mimic-block(?:-kakao)?(?![\w-])/g, "")).join("");
+		let pre = parts.slice(0, bi + 1).map((p) => p.comp.replace(/^(?:body|html)(?![\w-])/, "").replace(/&/g, "").replace(/\.mimic-block(?:-kakao|-memo)?(?![\w-])/g, "")).join("");
 		for (const [re, to] of STATE) pre = pre.replace(re, to);
 		head = "body" + pre;
 		rest = parts.slice(bi + 1);
@@ -269,10 +272,10 @@ export function mapSelector(sel: string): string {
 	for (let i = 0; i < rest.length; i++) {
 		const p = rest[i];
 		let comp = p.comp;
-		if (i === ri) comp = CHAT_ROOT + comp.replace(IS_ROOT, "").replace(/\.(?:mimic-kakao|mimic|chimaera-chat)(?![\w-])/g, "");
+		if (i === ri) comp = CHAT_ROOT + comp.replace(IS_ROOT, "").replace(/\.(?:mimic-kakao|mimic-memo|mimic|chimaera-chat)(?![\w-])/g, "");
 		else {
-			if (/\.mimic-kakao-row(?![\w-])/.test(comp)) comp = comp.replace(/\.is-first(?![\w-])/g, ":not(.is-follow)");
-			const isDate = /\.mimic-kakao-date(?![\w-])/.test(comp);
+			if (/\.mimic-(?:kakao|memo)-row(?![\w-])/.test(comp)) comp = comp.replace(/\.is-first(?![\w-])/g, ":not(.is-follow)");
+			const isDate = /\.mimic-(?:kakao|memo)-date(?![\w-])/.test(comp);
 			for (const [re, to] of PART) comp = comp.replace(re, to);
 			// 미믹 날짜 칩은 .mimic-kakao-date 안의 span, 키메라는 그 칸 자체
 			if (isDate && rest[i + 1]?.comp === "span") rest = [...rest.slice(0, i + 1), ...rest.slice(i + 2)];

@@ -548,37 +548,43 @@ body.is-phone .chimaera-bookmark-modal .setting-item-description {
 }
 
 /* 테마 탭 (3.1.0)
-   색은 미믹 카톡과 같은 변수(--mk-*, --mimic-*)로 정함. 고른 색은 말풍선 상자·말 줄에 직접 들어와 가장 먼저 적용됨.
-   모드가 카톡 색이면 body.chimaera-kakao가 붙고, 미믹 카톡 기본값이 말풍선 노트의 읽기 화면에 깔림.
+   색은 미믹과 같은 변수(--mk-*, --mimic-*)로 정함. 고른 색은 말풍선 상자·말 줄에 직접 들어와 가장 먼저 적용됨.
+   모드가 미믹 색이면 body.chimaera-kakao가 붙고, 미믹 기본값이 말풍선 노트의 읽기 화면에 깔림.
+   3.3.0: 기본값은 미믹 메모장 색 (--mm-*). 카톡 변수(--mk-*)는 메모장 변수를 따라가서, 메모장 테마 CSS와 카톡 테마 CSS가 둘 다 먹음.
    기본값은 :where로 감싸 우선순위를 0으로 둬서, 테마의 추가 CSS가 늘 이김 (미믹과 같은 순서) */
 :where(body.chimaera-kakao .markdown-preview-view:has(.chimaera-chat:not(.is-example)), body.chimaera-kakao .chimaera-chat.is-example) {
-  --mimic-bg: #bacee0;
-  --mimic-text: #111;
-  --mk-mine: #fee500;
-  --mk-mine-text: #111;
-  --mk-other: #ffffff;
-  --mk-other-text: #111;
-  --mk-name: #4b5561;
-  --mk-time: #55606b;
-  --mk-pill: rgba(0, 0, 0, 0.14);
-  --mk-pill-text: #fff;
-  --mk-line: #3a3f45;
-  --mk-mine-line: #b08900;
+  --mimic-bg: #f4f1ea;
+  --mimic-text: #1d1d1f;
+  --mm-mine: #ffd84d;
+  --mm-mine-text: #1d1d1f;
+  --mm-other: #ffffff;
+  --mm-other-text: #1d1d1f;
+  --mm-mine-line: #b08900;
+  --mm-other-line: #a39c8d;
+  --mm-sub: #8a8578;
+  --mm-pill: rgba(0, 0, 0, 0.08);
+  --mk-mine: var(--mm-mine);
+  --mk-mine-text: var(--mm-mine-text);
+  --mk-other: var(--mm-other);
+  --mk-other-text: var(--mm-other-text);
+  --mk-name: var(--mm-sub);
+  --mk-pill: var(--mm-pill);
+  --mk-pill-text: var(--mm-sub);
+  --mk-line: var(--mm-other-line);
+  --mk-mine-line: var(--mm-mine-line);
   background-color: var(--mimic-bg-user, var(--mimic-bg));
   background-attachment: local;
   color: var(--mimic-text);
 }
 :where(body.chimaera-kakao.theme-dark:not(.chimaera-is-light), body.chimaera-kakao.chimaera-is-dark) :where(.markdown-preview-view:has(.chimaera-chat:not(.is-example)), .chimaera-chat.is-example) {
-  --mimic-bg: #2a2d31;
-  --mimic-text: #e8e8e8;
-  --mk-other: #3b3f45;
-  --mk-other-text: #e8e8e8;
-  --mk-name: #b9bec5;
-  --mk-time: #8d939b;
-  --mk-pill: rgba(255, 255, 255, 0.1);
-  --mk-pill-text: #d8d8d8;
-  --mk-line: #c9ced4;
-  --mk-mine-line: #fee500;
+  --mimic-bg: #1f1f1f;
+  --mimic-text: #ececec;
+  --mm-other: #333335;
+  --mm-other-text: #ececec;
+  --mm-mine-line: #ffd84d;
+  --mm-other-line: #8a8a90;
+  --mm-sub: #8e8a80;
+  --mm-pill: rgba(255, 255, 255, 0.1);
 }
 :where(body.chimaera-kakao.chimaera-is-transparent) :where(.markdown-preview-view:has(.chimaera-chat:not(.is-example)), .chimaera-chat.is-example) {
   background-color: transparent;
