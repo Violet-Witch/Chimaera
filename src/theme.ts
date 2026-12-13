@@ -146,6 +146,28 @@ export const MIMIC_GOTHIC = `"Apple SD Gothic Neo", "Pretendard", "Noto Sans KR"
 export const FONT_FOLDER = "fonts"; // 미믹과 같은 글꼴 폴더
 export const FONT_EXT = /\.(ttf|otf|woff2?)$/i;
 
+/** 스니펫에서 찾은 글꼴 하나 (3.3.0) */
+export interface SnippetFont {
+	family: string;
+	file: string; // 스니펫 파일 이름 (예: 글꼴.css)
+}
+
+/**
+ * 스니펫 CSS에서 @font-face의 글꼴 이름만 읽음 (미믹과 같은 방식). @font-face가 없는 스니펫은 빈 목록.
+ * 글꼴을 실제로 입히는 건 옵시디언이 켜 둔 스니펫이라, 키메라는 이름만 씀 (name:이름)
+ */
+export function snippetFonts(css: string, file: string): SnippetFont[] {
+	const body = css.replace(/\/\*[\s\S]*?\*\//g, "");
+	const out: SnippetFont[] = [];
+	for (const m of body.matchAll(/@font-face\s*\{([^{}]*)\}/gi)) {
+		const fam = /font-family\s*:\s*(?:"([^"]+)"|'([^']+)'|([^;]+))/i.exec(m[1]);
+		const family = (fam?.[1] ?? fam?.[2] ?? fam?.[3] ?? "").trim();
+		if (!family || !/(url|local)\(/i.test(m[1]) || out.some((x) => x.family === family)) continue;
+		out.push({ family, file });
+	}
+	return out;
+}
+
 /** 볼트 글꼴 파일마다 붙이는 이름 (미믹과 겹치지 않게 키메라 이름으로) */
 export function fileFamily(path: string): string {
 	let h = 2166136261;

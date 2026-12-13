@@ -20,7 +20,7 @@ import { addBookmarkLine, bookmarkKey, cleanBookmarkName, defaultBookmarkName, s
 import { EXAMPLE_LANG, parseExample } from "../src/example";
 import { paintColors, paintSpeaker } from "../src/bubbles";
 import { MIMIC_KAKAO, MIMIC_MEMO, hexColor, isMimicThemePath, kakaoColors, pickMimicLook, readMimicTheme } from "../src/mimic";
-import { CHAT_ROOT, DEFAULT_LOOK, LAST_CUSTOM, cleanLook, cleanSavedLooks, dropSavedLook, putSavedLook, renameSavedLook, fontCss, lookColors, lookFromMimic, lookPalette, mapSelector, mimicCssToChimaera, scopeChatCss } from "../src/theme";
+import { CHAT_ROOT, DEFAULT_LOOK, LAST_CUSTOM, cleanLook, cleanSavedLooks, dropSavedLook, putSavedLook, renameSavedLook, snippetFonts, fontCss, lookColors, lookFromMimic, lookPalette, mapSelector, mimicCssToChimaera, scopeChatCss } from "../src/theme";
 import { guideText } from "../src/guide";
 import { blockIdOf, settleScroll, watchBlockLinks } from "../src/follow";
 import { filterInOrder, orderReplies, replyMessages } from "../src/replies";
@@ -1207,6 +1207,32 @@ async function plugin() {
 		check("볼트 맨 위에 사용법 노트", p1 === "키메라 사용법.md" && rd(p1) === g);
 		wr("키메라 사용법.md", "손으로 고친 글\n");
 		check("같은 이름이 있으면 번호, 있던 노트는 안 덮어씀", (await pl.makeGuide()) === "키메라 사용법 2.md" && rd("키메라 사용법.md") === "손으로 고친 글\n");
+	}
+
+	{
+		const css = `/* @font-face { font-family: "주석"; src: url(x); } */
+@font-face { font-family: "Pretendard"; src: url(data:font/woff2;base64,AAAA) format("woff2"); }
+@font-face { font-family: 'Pretendard'; font-weight: 700; src: url(b.woff2); }
+@font-face { font-family: 나눔손글씨; src: local("Nanum Pen"); }
+.markdown-preview-view { font-family: "본문용"; }`;
+		const got = snippetFonts(css, "글꼴.css");
+		check("스니펫: @font-face 글꼴 이름만, 같은 이름은 한 번", JSON.stringify(got) === JSON.stringify([{ family: "Pretendard", file: "글꼴.css" }, { family: "나눔손글씨", file: "글꼴.css" }]), JSON.stringify(got));
+		check("스니펫: @font-face 없는 CSS는 빈 목록", snippetFonts(".a { color: red }", "x.css").length === 0);
+		freshVault();
+		wr(".obsidian/snippets/글꼴.css", css);
+		wr(".obsidian/snippets/색.css", ".a { color: red }");
+		wr(".obsidian/snippets/메모.txt", "@font-face { font-family: X; src: url(a); }");
+		const pl = await plugin();
+		(pl.app as any).vault.configDir = ".obsidian";
+		const list = await pl.loadSnippetFonts();
+		check("스니펫 폴더의 CSS만 읽어 글꼴 목록", list.map((f) => f.family).join(",") === "Pretendard,나눔손글씨" && pl.snippetFontList === list, JSON.stringify(list));
+		(pl.app as any).customCss = { enabledSnippets: new Set(["글꼴"]) };
+		check("스니펫 켜짐 확인", pl.snippetOn("글꼴.css") === true && pl.snippetOn("색.css") === false);
+		(pl.app as any).customCss = undefined;
+		check("옵시디언이 안 알려 주면 모름", pl.snippetOn("글꼴.css") === null);
+		freshVault();
+		const pl2 = await plugin();
+		check("스니펫 폴더가 없으면 빈 목록", (await pl2.loadSnippetFonts()).length === 0);
 	}
 
 	console.log(failed ? `\n실패 ${failed}개` : "\n전부 통과");

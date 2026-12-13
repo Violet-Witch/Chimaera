@@ -29,7 +29,9 @@ function parseFm(text: string): any {
 export class Vault {
   constructor(public root: string) {}
   adapter = { list: async (p: string) => { const abs = path.join(this.root, p); const ns = fs.readdirSync(abs); const at = (n: string) => (p ? p + "/" + n : n);
-    return { files: ns.filter(n => !fs.statSync(path.join(abs, n)).isDirectory()).map(at), folders: ns.filter(n => fs.statSync(path.join(abs, n)).isDirectory()).map(at) }; } };
+    return { files: ns.filter(n => !fs.statSync(path.join(abs, n)).isDirectory()).map(at), folders: ns.filter(n => fs.statSync(path.join(abs, n)).isDirectory()).map(at) }; },
+    exists: async (p: string) => fs.existsSync(path.join(this.root, p)),
+    read: async (p: string) => fs.readFileSync(path.join(this.root, p), "utf8") };
   private mk(rel: string): TAbstractFile | null {
     const abs = path.join(this.root, rel); if (!fs.existsSync(abs)) return null;
     const st = fs.statSync(abs); const f = st.isDirectory() ? new TFolder() : new TFile();

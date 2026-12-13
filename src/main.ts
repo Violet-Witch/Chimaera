@@ -44,7 +44,7 @@ import { P_INDEX, hasOldMarks, isKakaoFile, migrate, readProps, setProps, splitF
 import { Picked, checkFolder, folderIn, inheritedFrom, keepFolders, outside, setDeep, uncheckFolder } from "./folders";
 import { BubbleOptions, bubbleProcessor, textOn } from "./bubbles";
 import { ChatColors, MIMIC_PLUGIN_ID, isMimicThemePath, pickMimicLook, readMimicTheme } from "./mimic";
-import { ChatLook, DEFAULT_LOOK, FONT_EXT, FONT_FOLDER, LAST_CUSTOM, LookMode, SAVED_PREFIX, SavedLook, cleanLook, cleanSavedLooks, dropSavedLook, fontLabel, lookColors, lookFromMimic, lookPalette, lookStyle, putSavedLook, renameSavedLook, sameLook, cleanShape } from "./theme";
+import { ChatLook, DEFAULT_LOOK, FONT_EXT, FONT_FOLDER, LAST_CUSTOM, LookMode, SAVED_PREFIX, SavedLook, cleanLook, cleanSavedLooks, dropSavedLook, fontLabel, lookColors, lookFromMimic, lookPalette, lookStyle, putSavedLook, renameSavedLook, sameLook, cleanShape, SnippetFont, snippetFonts } from "./theme";
 import { ChatIndex, Hit, pushHistory, tokenRegex, tokens } from "./search";
 import { ChimaeraSearchView, SEARCH_VIEW } from "./searchView";
 import { addBookmarkLine, cleanBookmarkName, defaultBookmarkName, isBookmarkLine, sortBookmarks } from "./bookmarks";
@@ -551,6 +551,37 @@ export default class Chimaera extends Plugin {
 			document.head.appendChild(this.lookEl);
 		}
 		this.lookEl.textContent = css;
+	}
+
+	snippetFontList: SnippetFont[] = []; // 스니펫 CSS의 @font-face (설정 화면을 열 때 읽음)
+
+	/** 스니펫 폴더의 CSS에서 @font-face 글꼴 이름만 읽어 둠 (미믹과 같은 방식). 글꼴이 없는 스니펫은 건너뜀 */
+	async loadSnippetFonts(): Promise<SnippetFont[]> {
+		const out: SnippetFont[] = [];
+		try {
+			const vault: any = this.app.vault;
+			const dir = normalizePath(`${vault.configDir ?? ".obsidian"}/snippets`);
+			const adapter = vault.adapter;
+			if (typeof adapter?.list !== "function" || !(await adapter.exists(dir))) return (this.snippetFontList = out);
+			const { files } = await adapter.list(dir);
+			for (const path of [...files].sort()) {
+				if (!/\.css$/i.test(path)) continue;
+				try {
+					for (const f of snippetFonts(await adapter.read(path), path.replace(/^.*\//, ""))) if (!out.some((x) => x.family === f.family)) out.push(f);
+				} catch (e) {
+					console.error("[키메라] 스니펫을 읽지 못함", path, e);
+				}
+			}
+		} catch (e) {
+			console.error("[키메라] 스니펫 목록을 못 받음", e);
+		}
+		return (this.snippetFontList = out);
+	}
+
+	/** 그 스니펫이 켜져 있는지 (옵시디언이 안 알려 주면 null) */
+	snippetOn(file: string): boolean | null {
+		const set = (this.app as any).customCss?.enabledSnippets;
+		return set && typeof set.has === "function" ? set.has(file.replace(/\.css$/i, "")) : null;
 	}
 
 	/** 미믹 fonts 폴더의 글꼴 파일 */
@@ -2953,6 +2984,7 @@ class ChimaeraSettingTab extends PluginSettingTab {
 	/** 설정 창을 닫을 때: 저장 단위가 바뀐 채팅방이 있으면 다시 나눌지 물어봄 */
 	hide(): void {
 		super.hide?.();
+		this.snippetsRead = false;
 		void this.plugin.afterRoomSettings();
 	}
 
@@ -3663,6 +3695,8 @@ class ChimaeraSettingTab extends PluginSettingTab {
 
 	/** 직접 입력 글꼴 칸을 열어 둔 상태 (설정에 안 남김) */
 	private typingFont = false;
+	/** 이번에 설정 화면을 연 동안 스니펫 글꼴을 읽었는지 */
+	private snippetsRead = false;
 
 	private themeTab(el: HTMLElement, save: () => Promise<void>) {
 		const pl = this.plugin;
@@ -3786,19 +3820,28 @@ class ChimaeraSettingTab extends PluginSettingTab {
 		});
 	}
 
-	/** 글꼴: 옵시디언 글꼴, 미믹 고딕, fonts 폴더의 글꼴 파일, 직접 입력 */
+	/** 글꼴: 옵시디언 글꼴, 미믹 고딕, fonts 폴더의 글꼴 파일, 스니펫 글꼴, 직접 입력 */
 	private fontSetting(el: HTMLElement, l: ChatLook, changed: (repaint?: boolean) => Promise<void>) {
 		const pl = this.plugin;
+		if (!this.snippetsRead) {
+			this.snippetsRead = true;
+			void pl.loadSnippetFonts().then((list) => { if (list.length) this.refreshSoon(); });
+		}
 		const files = pl.fontFiles();
-		const known = new Set(["", "@mimic", ...files.map((f) => "file:" + f.path)]);
+		const snips = pl.snippetFontList;
+		const known = new Set(["", "@mimic", ...files.map((f) => "file:" + f.path), ...snips.map((f) => "name:" + f.family)]);
 		const typing = this.typingFont || (l.font.startsWith("name:") && !known.has(l.font));
 		new Setting(el)
 			.setName("글꼴")
-			.setDesc(`볼트 맨 위 ${FONT_FOLDER} 폴더(미믹과 같은 폴더)의 글꼴 파일도 목록에 나옵니다.`)
+			.setDesc(`볼트 맨 위 ${FONT_FOLDER} 폴더(미믹과 같은 폴더)의 글꼴 파일과, CSS 스니펫에 @font-face로 넣은 글꼴도 목록에 나옵니다. 스니펫 글꼴은 그 스니펫이 켜져 있어야 보입니다.`)
 			.addDropdown((d) => {
 				d.addOption("", "옵시디언 글꼴");
 				d.addOption("@mimic", "미믹 고딕");
 				for (const f of files) d.addOption("file:" + f.path, f.basename);
+				for (const f of snips) {
+					const on = pl.snippetOn(f.file);
+					d.addOption("name:" + f.family, `${f.family} (스니펫${on === false ? "·꺼짐" : ""})`);
+				}
 				if (!known.has(l.font) && !l.font.startsWith("name:")) d.addOption(l.font, `${fontLabel(l.font)} (파일 없음)`);
 				d.addOption("@type", "직접 입력");
 				d.setValue(typing ? "@type" : l.font).onChange(async (v) => {
