@@ -700,6 +700,9 @@ async function plugin() {
 	{
 		check("저장된 값이 이상하면 기본값", JSON.stringify(cleanLook({ mode: "보라", bubble: 3, css: 1, transparent: "yes" })) === JSON.stringify(DEFAULT_LOOK) && cleanLook({ mode: "dark", bubble: "outline" }).bubble === "outline");
 		check("모드가 비면 옵시디언 테마 색, 아니면 미믹 메모장 기본색 (시스템은 지금 화면 따라)", lookPalette("", true) === null && lookPalette("system", true)?.bg === "#1f1f1f" && lookPalette("system", false)?.bg === "#f4f1ea" && lookPalette("dark", false)?.other === "#333335" && lookPalette("light", true) === MIMIC_MEMO.light);
+		check("말풍선 모양 셋: 채움·테두리만·접힌 네모, 미믹 메모장의 둥근 모양은 채움", cleanLook({ bubble: "folded" }).bubble === "folded" && cleanLook({ bubble: "round" }).bubble === "fill"
+			&& lookFromMimic({ bubble: "folded" }, true, "").look.bubble === "folded" && lookFromMimic({ bubble: "round" }, true, "").look.bubble === "fill" && lookFromMimic({ bubble: "outline" }, true, "").look.bubble === "outline");
+		check("미믹 접힌 네모 표시도 키메라 이름으로", mapSelector("&.is-folded .mimic-memo-bubble") === `body.chimaera-folded ${CHAT_ROOT} .chimaera-bubble`);
 		const none = { bg: "", mine: "", other: "" };
 		check("고른 색만, 배경 없음·카톡 모드면 상자 배경색은 비움", JSON.stringify(lookColors({ ...DEFAULT_LOOK, mode: "light" }, { ...none, mine: "#123456", bg: "#abcdef" })) === JSON.stringify({ bg: "", mine: "#123456", other: "" })
 			&& lookColors(DEFAULT_LOOK, { ...none, bg: "#abcdef" }).bg === "#abcdef" && lookColors({ ...DEFAULT_LOOK, transparent: true }, { ...none, bg: "#abcdef" }).bg === ""

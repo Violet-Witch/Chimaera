@@ -44,7 +44,7 @@ import { P_INDEX, hasOldMarks, isKakaoFile, migrate, readProps, setProps, splitF
 import { Picked, checkFolder, folderIn, inheritedFrom, keepFolders, outside, setDeep, uncheckFolder } from "./folders";
 import { BubbleOptions, bubbleProcessor, textOn } from "./bubbles";
 import { ChatColors, MIMIC_PLUGIN_ID, isMimicThemePath, pickMimicLook, readMimicTheme } from "./mimic";
-import { ChatLook, DEFAULT_LOOK, FONT_EXT, FONT_FOLDER, LAST_CUSTOM, LookMode, SAVED_PREFIX, SavedLook, cleanLook, cleanSavedLooks, dropSavedLook, fontLabel, lookColors, lookFromMimic, lookPalette, lookStyle, putSavedLook, renameSavedLook, sameLook } from "./theme";
+import { ChatLook, DEFAULT_LOOK, FONT_EXT, FONT_FOLDER, LAST_CUSTOM, LookMode, SAVED_PREFIX, SavedLook, cleanLook, cleanSavedLooks, dropSavedLook, fontLabel, lookColors, lookFromMimic, lookPalette, lookStyle, putSavedLook, renameSavedLook, sameLook, cleanShape } from "./theme";
 import { ChatIndex, Hit, pushHistory, tokenRegex, tokens } from "./search";
 import { ChimaeraSearchView, SEARCH_VIEW } from "./searchView";
 import { addBookmarkLine, cleanBookmarkName, defaultBookmarkName, isBookmarkLine, sortBookmarks } from "./bookmarks";
@@ -489,7 +489,7 @@ export default class Chimaera extends Plugin {
 		document.body?.removeClass("chimaera-has-bg");
 		document.body?.style.removeProperty("--chimaera-chat-bg");
 		document.body?.style.removeProperty("--chimaera-chat-fg");
-		document.body?.removeClass("chimaera-outline", "chimaera-round", "chimaera-kakao", "chimaera-is-dark", "chimaera-is-light", "chimaera-is-transparent");
+		document.body?.removeClass("chimaera-outline", "chimaera-round", "chimaera-folded", "chimaera-kakao", "chimaera-is-dark", "chimaera-is-light", "chimaera-is-transparent");
 		document.body?.style.removeProperty("--mimic-bg-user");
 		this.lookEl?.remove();
 	}
@@ -535,6 +535,7 @@ export default class Chimaera extends Plugin {
 		// 미믹 바깥 상자의 표시(is-dark 등)를 body에. 테마 CSS가 이 이름으로 바뀌어 들어옴
 		body.toggleClass("chimaera-outline", on && l.bubble === "outline");
 		body.toggleClass("chimaera-round", on && l.bubble === "fill"); // 미믹 메모장 CSS의 .is-round
+		body.toggleClass("chimaera-folded", on && l.bubble === "folded");
 		body.toggleClass("chimaera-kakao", on && !!l.mode);
 		body.toggleClass("chimaera-is-dark", on && l.mode === "dark");
 		body.toggleClass("chimaera-is-light", on && l.mode === "light");
@@ -3754,7 +3755,7 @@ class ChimaeraSettingTab extends PluginSettingTab {
 			.addToggle((t) => t.setValue(l.transparent).onChange(async (v) => { l.transparent = v; await changed(); }));
 		new Setting(el)
 			.setName("말풍선 모양")
-			.addDropdown((d) => d.addOption("fill", "채움").addOption("outline", "테두리만").setValue(l.bubble).onChange(async (v) => { l.bubble = v === "outline" ? "outline" : "fill"; await changed(); }));
+			.addDropdown((d) => d.addOption("fill", "채움").addOption("outline", "테두리만").addOption("folded", "접힌 네모").setValue(l.bubble).onChange(async (v) => { l.bubble = cleanShape(v); await changed(); }));
 		colorSetting("내 말풍선 색", "mine", "--interactive-accent", () => s.bubbleMineColor, (v) => (s.bubbleMineColor = v));
 		colorSetting("상대 말풍선 색", "other", "--background-secondary-alt", () => s.bubbleOtherColor, (v) => (s.bubbleOtherColor = v));
 		new Setting(el)

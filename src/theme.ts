@@ -9,11 +9,18 @@ import { ChatColors, MIMIC_MEMO, hexColor } from "./mimic";
 
 export type LookMode = "" | "system" | "light" | "dark";
 
+/** 말풍선 모양: 채움 · 테두리만 · 끝이 접힌 네모 (3.3.0, 미믹 메모장) */
+export type BubbleShape = "fill" | "outline" | "folded";
+
+export function cleanShape(v: unknown): BubbleShape {
+	return v === "outline" || v === "folded" ? v : "fill";
+}
+
 export interface ChatLook {
 	theme: string; // 마지막으로 고른 테마 (설정 화면 표시용). 칸을 직접 고치면 ""(사용자 설정)
 	mode: LookMode;
 	font: string; // "" 옵시디언 글꼴 · "@mimic" 미믹 고딕 · "file:경로" 볼트 글꼴 파일 · "name:이름"
-	bubble: "fill" | "outline";
+	bubble: BubbleShape;
 	transparent: boolean; // 배경 없음
 	css: string; // 추가 CSS (말풍선 화면 안에만)
 }
@@ -27,7 +34,7 @@ export function cleanLook(v: unknown): ChatLook {
 		theme: typeof o.theme === "string" ? o.theme : "",
 		mode: o.mode === "system" || o.mode === "light" || o.mode === "dark" ? o.mode : "",
 		font: typeof o.font === "string" ? o.font : "",
-		bubble: o.bubble === "outline" ? "outline" : "fill",
+		bubble: cleanShape(o.bubble),
 		transparent: o.transparent === true,
 		css: typeof o.css === "string" ? o.css : "",
 	};
@@ -124,7 +131,7 @@ export function lookFromMimic(l: any, withFont: boolean, oldFont: string): { loo
 		look: {
 			mode: o.mode === "light" || o.mode === "dark" ? o.mode : "system",
 			font: withFont ? font : oldFont,
-			bubble: o.bubble === "outline" ? "outline" : "fill",
+			bubble: cleanShape(o.bubble),
 			transparent: o.transparent === true,
 			css: typeof o.css === "string" ? o.css : "",
 		},
@@ -166,7 +173,7 @@ export function fontLabel(font: string): string {
 // ── 추가 CSS
 //
 // 미믹은 추가 CSS를 .mimic-block.mimic-block-kakao { … } (메모장은 -memo) 안에 넣고, 그 안에서 &는 바깥 상자(.mimic-block)임.
-// 바깥 상자에는 모드·모양 표시(is-dark, is-light, is-outline, is-round, is-transparent)가 붙고, 그 안의 .mimic-kakao·.mimic-memo가 짤 바탕.
+// 바깥 상자에는 모드·모양 표시(is-dark, is-light, is-outline, is-round, is-folded, is-transparent)가 붙고, 그 안의 .mimic-kakao·.mimic-memo가 짤 바탕.
 // 메모장 이름(.mimic-memo-row 등)도 카톡 이름과 똑같이 바꿈 (3.3.0). 메모 상자(.mimic-memo-note)는 키메라에 없어서 그대로 둠
 // 키메라에서는
 //   바깥 상자 → body (표시는 body.chimaera-is-dark 등, 테마 탭 값으로 붙음)
@@ -184,6 +191,7 @@ const STATE: [RegExp, string][] = [
 	[/\.is-outline(?![\w-])/g, ".chimaera-outline"],
 	[/\.is-transparent(?![\w-])/g, ".chimaera-is-transparent"],
 	[/\.is-round(?![\w-])/g, ".chimaera-round"],
+	[/\.is-folded(?![\w-])/g, ".chimaera-folded"],
 ];
 const PART: [RegExp, string][] = [
 	[/\.mimic-(?:kakao|memo)-row(?![\w-])/g, ".chimaera-msg"],

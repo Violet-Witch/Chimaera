@@ -606,6 +606,28 @@ body.is-phone .chimaera-bookmark-modal .setting-item-description {
 :where(.chimaera-outline) .chimaera-chat .chimaera-msg.is-mine .chimaera-bubble a {
   color: var(--link-color);
 }
+/* 말풍선 모양 '접힌 네모' (3.3.0, 미믹 메모장과 같은 모양): 오른쪽 위 끝이 접힘. 이어 붙인 아래 조각은 안 접음 */
+:where(.chimaera-folded) .chimaera-chat .chimaera-bubble {
+  position: relative;
+  border-radius: 2px;
+  clip-path: polygon(0 0, calc(100% - 10px) 0, 100% 10px, 100% 100%, 0 100%);
+}
+:where(.chimaera-folded) .chimaera-chat .chimaera-bubble::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  right: 0;
+  width: 10px;
+  height: 10px;
+  background: linear-gradient(to bottom left, transparent 50%, rgba(0, 0, 0, 0.2) 50%);
+  pointer-events: none;
+}
+:where(.chimaera-folded) .chimaera-chat .chimaera-msg.is-join-top .chimaera-bubble {
+  clip-path: none;
+}
+:where(.chimaera-folded) .chimaera-chat .chimaera-msg.is-join-top .chimaera-bubble::after {
+  display: none;
+}
 /* 테마 탭 추가 CSS 칸 */
 .chimaera-settings .chimaera-css textarea {
   width: 100%;
