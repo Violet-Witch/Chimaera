@@ -876,6 +876,7 @@ export default class Chimaera extends Plugin {
 		const trashed = moved.filter((f) => !writtenPaths.has(f.path)).map((f) => f.path);
 		for (const f of moved) if (!writtenPaths.has(f.path)) await this.app.fileManager.trashFile(f);
 		await this.dropEmptyDateFolders(room.folder, trashed);
+		await this.refreshIndexes([...trashed, ...writtenPaths]);
 
 		// 5. 링크 고치기. 옛 노트 안에 있던 링크(답장 등)는 새 노트로 옮겨 왔으니 새 노트에서 고침
 		const roomMap = new Map<string, string>();
@@ -961,10 +962,14 @@ export default class Chimaera extends Plugin {
 			const ls = await this.app.vault.adapter.list(dir).catch(() => null);
 			if (!ls || ls.folders.length) continue;
 			const room = `${dir}/${ROOM_NOTE}.md`;
-			const left = ls.files.filter((p) => !OS_JUNK.has(p.slice(p.lastIndexOf("/") + 1)) && !(roomNote && p === room));
+			// 키메라가 만든 인덱스(폴더이름.md)도 키메라 것: 인덱스만 남았다고 폴더를 남기지 않음 (3.3.0)
+			const idx = this.app.vault.getAbstractFileByPath(`${dir}/${f.name}.md`);
+			const ourIdx = idx instanceof TFile && (await this.isOurIndex(idx)) ? idx : null;
+			const left = ls.files.filter((p) => !OS_JUNK.has(p.slice(p.lastIndexOf("/") + 1)) && !(roomNote && p === room) && !(ourIdx && p === ourIdx.path));
 			if (left.length) continue;
 			const note = this.app.vault.getAbstractFileByPath(room);
 			if (roomNote && note instanceof TFile) await this.app.fileManager.trashFile(note);
+			if (ourIdx) await this.app.fileManager.trashFile(ourIdx);
 			await this.app.fileManager.trashFile(f);
 			n++;
 		}
@@ -1880,44 +1885,9 @@ export default class Chimaera extends Plugin {
 		for (const path of ordered) {
 			const folder = this.app.vault.getAbstractFileByPath(path);
 			if (!(folder instanceof TFolder)) continue;
-			const indexName = `${folder.name}.md`;
-
-			const subfolders = folder.children
-				.filter((c): c is TFolder => c instanceof TFolder && !c.name.startsWith("."))
-				.sort((a, b) => a.name.localeCompare(b.name, "ko", { numeric: true }));
-			const notes = folder.children
-				.filter((c): c is TFile => c instanceof TFile && c.extension === "md" && c.name !== indexName && !isRoomNote(c))
-				.sort((a, b) => a.basename.localeCompare(b.basename, "ko", { numeric: true }));
-			if (subfolders.length === 0 && notes.length === 0) continue;
-
-			const out = [`# ${folder.name}`, ""];
-			if (subfolders.length) {
-				out.push("## 📁 하위 폴더", "");
-				for (const sf of subfolders) {
-					// 하위 폴더에 인덱스(폴더이름.md)가 있을 때만 링크
-					const idx = this.app.vault.getAbstractFileByPath(normalizePath(`${sf.path}/${sf.name}.md`));
-					out.push(idx instanceof TFile ? `- [[${this.linkTextFor(idx, `${folder.path}/${indexName}`)}|📁 ${sf.name}]]` : `- 📁 ${sf.name}`);
-				}
-				out.push("");
-			}
-			if (notes.length) {
-				out.push("## 📄 노트", "");
-				for (const n of notes) {
-					const lt = this.linkTextFor(n, `${folder.path}/${indexName}`);
-					out.push(lt === n.basename ? `- [[${lt}]]` : `- [[${lt}|${n.basename}]]`);
-				}
-				out.push("");
-			}
-
-			const indexPath = normalizePath(`${folder.path}/${indexName}`);
-			const existing = this.app.vault.getAbstractFileByPath(indexPath);
-			if (existing instanceof TFile && !(await this.isOurIndex(existing))) {
-				// 같은 이름인데 키메라가 만든 게 아님 → 손 안 댐
-				blocked.push(indexPath);
-				continue;
-			}
-			await this.writeFile(indexPath, setProps(out.join("\n").replace(/\s+$/, "") + "\n", { [P_INDEX]: true }));
-			made++;
+			const r = await this.writeIndex(folder);
+			if (r === "made") made++;
+			else if (r === "blocked") blocked.push(normalizePath(`${folder.path}/${folder.name}.md`));
 		}
 		let msg = made
 			? `키메라가 폴더 ${made}개를 둥지에 보관했습니다. (인덱스 ${made}개 생성)`
@@ -1931,6 +1901,70 @@ export default class Chimaera extends Plugin {
 	}
 
 	/** 키메라가 만든 인덱스인지 (표시가 있는지) */
+	/** 폴더 하나의 인덱스(폴더이름.md)를 씀. 넣을 게 없으면 empty, 같은 이름의 남의 파일이 있으면 blocked */
+	private async writeIndex(folder: TFolder): Promise<"made" | "empty" | "blocked"> {
+		const indexName = `${folder.name}.md`;
+
+		const subfolders = folder.children
+			.filter((c): c is TFolder => c instanceof TFolder && !c.name.startsWith("."))
+			.sort((a, b) => a.name.localeCompare(b.name, "ko", { numeric: true }));
+		const notes = folder.children
+			.filter((c): c is TFile => c instanceof TFile && c.extension === "md" && c.name !== indexName && !isRoomNote(c))
+			.sort((a, b) => a.basename.localeCompare(b.basename, "ko", { numeric: true }));
+		if (subfolders.length === 0 && notes.length === 0) return "empty";
+
+		const out = [`# ${folder.name}`, ""];
+		if (subfolders.length) {
+			out.push("## 📁 하위 폴더", "");
+			for (const sf of subfolders) {
+				// 하위 폴더에 인덱스(폴더이름.md)가 있을 때만 링크
+				const idx = this.app.vault.getAbstractFileByPath(normalizePath(`${sf.path}/${sf.name}.md`));
+				out.push(idx instanceof TFile ? `- [[${this.linkTextFor(idx, `${folder.path}/${indexName}`)}|📁 ${sf.name}]]` : `- 📁 ${sf.name}`);
+			}
+			out.push("");
+		}
+		if (notes.length) {
+			out.push("## 📄 노트", "");
+			for (const n of notes) {
+				const lt = this.linkTextFor(n, `${folder.path}/${indexName}`);
+				out.push(lt === n.basename ? `- [[${lt}]]` : `- [[${lt}|${n.basename}]]`);
+			}
+			out.push("");
+		}
+
+		const indexPath = normalizePath(`${folder.path}/${indexName}`);
+		const existing = this.app.vault.getAbstractFileByPath(indexPath);
+		if (existing instanceof TFile && !(await this.isOurIndex(existing))) {
+			// 같은 이름인데 키메라가 만든 게 아님 → 손 안 댐
+			return "blocked";
+		}
+		await this.writeFile(indexPath, setProps(out.join("\n").replace(/\s+$/, "") + "\n", { [P_INDEX]: true }));
+		return "made";
+	}
+
+	/**
+	 * 키메라가 노트를 지우거나 옮긴 뒤, 그 위쪽 폴더에 키메라 인덱스가 이미 있으면 다시 씀 (3.3.0).
+	 * 인덱스가 없던 폴더에는 새로 만들지 않음. 넣을 게 없어진 인덱스는 휴지통으로. 알림 없음
+	 */
+	async refreshIndexes(paths: Iterable<string>) {
+		const dirs = new Set<string>();
+		for (const p of paths) {
+			let d = p.includes("/") ? p.slice(0, p.lastIndexOf("/")) : "";
+			while (d) {
+				dirs.add(d);
+				d = d.includes("/") ? d.slice(0, d.lastIndexOf("/")) : "";
+			}
+		}
+		const deepFirst = [...dirs].sort((a, b) => b.split("/").length - a.split("/").length);
+		for (const dir of deepFirst) {
+			const folder = this.app.vault.getAbstractFileByPath(dir);
+			if (!(folder instanceof TFolder)) continue;
+			const idx = this.app.vault.getAbstractFileByPath(normalizePath(`${dir}/${folder.name}.md`));
+			if (!(idx instanceof TFile) || !(await this.isOurIndex(idx))) continue;
+			if ((await this.writeIndex(folder)) === "empty") await this.app.fileManager.trashFile(idx);
+		}
+	}
+
 	private async isOurIndex(file: TFile): Promise<boolean> {
 		const text = await this.app.vault.cachedRead(file);
 		return text.includes(OLD_INDEX_MARKER) || readProps(text)[P_INDEX] === true;
@@ -1987,6 +2021,7 @@ export default class Chimaera extends Plugin {
 		for (const f of files) await this.app.fileManager.trashFile(f);
 		// 키메라가 만든 폴더(년·월, 채팅방)가 비면 같이 치움. 다른 파일이 남은 폴더는 그대로
 		const dirs = await this.dropKakaoFolders(paths);
+		await this.refreshIndexes(paths);
 		say(`키메라가 카톡 ${files.length}개를 토해 냈습니다. (휴지통으로 이동${dirs ? `, 빈 폴더 ${dirs}개도` : ""})`);
 	}
 

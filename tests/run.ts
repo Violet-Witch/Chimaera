@@ -498,6 +498,43 @@ async function plugin() {
 		check("앞으로만: 한 날이 두 노트에 생기지 않음", monthDays.length > 0 && monthDays.every((d: string) => !dailyDays.includes(d)), JSON.stringify({ monthDays, dailyDays }));
 		rooms = await pl.rooms();
 		check("앞으로만으로 섞인 채팅방도 나중에 다시 나눌 수 있음", pl.resplitTargets(rooms[0]).move.length === dayNotes.length);
+
+		// 키메라 인덱스가 있어도 빈 년·월 폴더를 치우고, 남은 인덱스는 새 노트로 다시 씀 (3.3.0)
+		freshVault();
+		pl = await plugin();
+		s = pl.settings;
+		s.kakaoUnit = "day";
+		wr("톡/키메라 채팅방.md", roomText({ ...pl.defaultRoomConf(), names: ["보라"] }));
+		wr("톡/2024/2024.01.md", monthText);
+		wr("톡/2024/2024.02.md", buildPeriodFile(blocks.slice(2), opt, "month")!);
+		rooms = await pl.rooms();
+		await pl.resplitRoom(rooms[0]);
+		await pl.runIndex(["톡", "톡/2024", "톡/2024/2024.01", "톡/2024/2024.02"]);
+		check("인덱스: 일별일 때 월 폴더마다 인덱스", exists("톡/2024/2024.01/2024.01.md") && rd("톡/2024/2024.01/2024.01.md").includes("[[2024.01.05]]"));
+		wr("메모/메모.md", "내가 쓴 인덱스 아님\n");
+		s.kakaoUnit = "month";
+		rooms = await pl.rooms();
+		await pl.resplitRoom(rooms[0]);
+		check("인덱스만 남은 월 폴더도 휴지통", !exists("톡/2024/2024.01") && !exists("톡/2024/2024.02") && exists("톡/2024/2024.01.md"));
+		const yi = rd("톡/2024/2024.md");
+		check("남은 년 인덱스는 새 노트로 다시 씀", yi.includes("[[2024.01]]") && yi.includes("[[2024.02]]") && !yi.includes("📁"), yi);
+		check("채팅방 인덱스도 다시 씀", rd("톡/톡.md").includes("📁 2024"));
+		await pl.deleteKakao(await pl.kakaoFilesIn(["톡"], ["톡"], []));
+		check("카톡을 다 지우면 인덱스가 있던 폴더도, 채팅방 폴더도 휴지통", !exists("톡"), fs.existsSync(path.join(V, "톡")) ? fs.readdirSync(path.join(V, "톡"), { recursive: true }).join(",") : "");
+		check("남의 같은 이름 노트는 손 안 댐", rd("메모/메모.md") === "내가 쓴 인덱스 아님\n");
+		// 인덱스가 없던 폴더에는 새로 안 만들고, 넣을 게 없어진 인덱스는 지움
+		wr("모음/a.md", "x\n");
+		wr("모음/b.md", "y\n");
+		await pl.runIndex(["모음"]);
+		fs.rmSync(path.join(V, "모음/a.md"));
+		await pl.refreshIndexes(["모음/a.md"]);
+		check("다시 쓴 인덱스에서 없어진 노트는 빠짐", !rd("모음/모음.md").includes("[[a]]") && rd("모음/모음.md").includes("[[b]]"));
+		fs.rmSync(path.join(V, "모음/b.md"));
+		await pl.refreshIndexes(["모음/b.md"]);
+		check("넣을 게 없어진 인덱스는 휴지통", !exists("모음/모음.md"));
+		wr("없던/c.md", "x\n");
+		await pl.refreshIndexes(["없던/c.md"]);
+		check("인덱스가 없던 폴더에는 안 만듦", !exists("없던/없던.md"));
 	}
 
 	// ── 다시 나누기: 년별을 오갈 때도 책갈피·답장 링크가 같은 메시지를 가리킴 (3.1.0)
