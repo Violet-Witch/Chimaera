@@ -32,6 +32,70 @@ export function cleanLook(v: unknown): ChatLook {
 	};
 }
 
+// ── 내 테마 (지금 겉모양을 이름 붙여 저장)
+
+export interface SavedLook {
+	name: string;
+	look: ChatLook; // theme은 늘 ""
+	colors: ChatColors;
+	scale: number;
+}
+
+/** 저장하지 않은 채로 다른 테마를 고르면 바로 전 값을 이 이름으로 하나 남김 */
+export const LAST_CUSTOM = "직전 사용자 설정";
+export const SAVED_PREFIX = "saved:";
+
+function cleanScale(v: unknown): number {
+	return typeof v === "number" && isFinite(v) ? Math.min(130, Math.max(70, Math.round(v / 5) * 5)) : 100;
+}
+
+/** 저장된 내 테마 목록 정리: 이름이 비거나 겹치면 버림 */
+export function cleanSavedLooks(v: unknown): SavedLook[] {
+	if (!Array.isArray(v)) return [];
+	const out: SavedLook[] = [];
+	for (const o of v) {
+		if (!o || typeof o !== "object") continue;
+		const name = typeof o.name === "string" ? o.name.trim() : "";
+		if (!name || out.some((x) => x.name === name)) continue;
+		const c: any = o.colors && typeof o.colors === "object" ? o.colors : {};
+		out.push({
+			name,
+			look: { ...cleanLook(o.look), theme: "" },
+			colors: { bg: hexColor(c.bg), mine: hexColor(c.mine), other: hexColor(c.other) },
+			scale: cleanScale(o.scale),
+		});
+	}
+	return out;
+}
+
+/** 같은 이름이 있으면 그 자리에서 바꾸고, 없으면 끝에 붙임 */
+export function putSavedLook(list: SavedLook[], item: SavedLook): SavedLook[] {
+	const i = list.findIndex((x) => x.name === item.name);
+	if (i < 0) return [...list, item];
+	const out = [...list];
+	out[i] = item;
+	return out;
+}
+
+/** 이름 바꾸기. 새 이름이 비었거나 이미 있으면 null */
+export function renameSavedLook(list: SavedLook[], from: string, to: string): SavedLook[] | null {
+	const name = to.trim();
+	if (!name) return null;
+	if (name === from) return list;
+	if (list.some((x) => x.name === name) || !list.some((x) => x.name === from)) return null;
+	return list.map((x) => (x.name === from ? { ...x, name } : x));
+}
+
+export function dropSavedLook(list: SavedLook[], name: string): SavedLook[] {
+	return list.filter((x) => x.name !== name);
+}
+
+/** 둘이 같은 겉모양인지 (이름은 보지 않음) */
+export function sameLook(a: Omit<SavedLook, "name">, b: Omit<SavedLook, "name">): boolean {
+	const k = (x: Omit<SavedLook, "name">) => JSON.stringify([x.look.mode, x.look.font, x.look.bubble, x.look.transparent, x.look.css, x.colors.bg, x.colors.mine, x.colors.other, x.scale]);
+	return k(a) === k(b);
+}
+
 /** 색을 고르지 않은 칸에 쓸 기본색. 모드가 비면 null (옵시디언 테마 색) */
 export function lookPalette(mode: LookMode, dark: boolean): ChatColors | null {
 	if (!mode) return null;

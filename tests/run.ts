@@ -20,7 +20,7 @@ import { addBookmarkLine, bookmarkKey, cleanBookmarkName, defaultBookmarkName, s
 import { EXAMPLE_LANG, parseExample } from "../src/example";
 import { paintColors, paintSpeaker } from "../src/bubbles";
 import { MIMIC_KAKAO, hexColor, isMimicThemePath, kakaoColors, readMimicTheme } from "../src/mimic";
-import { CHAT_ROOT, DEFAULT_LOOK, cleanLook, fontCss, lookColors, lookFromMimic, lookPalette, mapSelector, mimicCssToChimaera, scopeChatCss } from "../src/theme";
+import { CHAT_ROOT, DEFAULT_LOOK, LAST_CUSTOM, cleanLook, cleanSavedLooks, dropSavedLook, putSavedLook, renameSavedLook, fontCss, lookColors, lookFromMimic, lookPalette, mapSelector, mimicCssToChimaera, scopeChatCss } from "../src/theme";
 import { guideText } from "../src/guide";
 import { blockIdOf, settleScroll, watchBlockLinks } from "../src/follow";
 import { filterInOrder, orderReplies, replyMessages } from "../src/replies";
@@ -738,6 +738,65 @@ async function plugin() {
 		pl.settings.bubbleThemeFont = true;
 		await pl.useMimicLook("chimaera", "키메라 기본", null);
 		check("키메라 기본: 색·모드·글꼴·크기를 처음대로", JSON.stringify(pl.settings.bubbleLook) === JSON.stringify({ ...DEFAULT_LOOK, theme: "chimaera" }) && pl.settings.bubbleMineColor === "" && pl.settings.bubbleFontScale === 100 && JSON.stringify(pl.chatColors()) === JSON.stringify({ bg: "", mine: "", other: "" }));
+	}
+
+	// ── 내 테마
+	console.log("내 테마");
+	{
+		const item = (name: string, mine = "#111111") => ({ name, look: { ...DEFAULT_LOOK }, colors: { bg: "", mine, other: "" }, scale: 100 });
+		const cl = cleanSavedLooks([{ name: " 봄 ", look: { mode: "dark", theme: "x" }, colors: { mine: "#ABC", bg: "red" }, scale: 142 }, { name: "봄" }, { name: "" }, 3, null, { name: "여름" }]);
+		check("저장된 내 테마 정리: 이름 다듬기, 빈 이름·겹친 이름은 버림, 색·크기 바로잡기", cl.length === 2 && cl[0].name === "봄" && cl[0].look.mode === "dark" && cl[0].look.theme === "" && cl[0].colors.mine === "#aabbcc" && cl[0].colors.bg === "" && cl[0].scale === 130 && cl[1].scale === 100 && cleanSavedLooks("x").length === 0, JSON.stringify(cl));
+		const two = putSavedLook([item("가")], item("나"));
+		const over = putSavedLook(two, item("가", "#222222"));
+		check("같은 이름은 그 자리에서 덮어쓰고 새 이름은 끝에", JSON.stringify(two.map((x) => x.name)) === '["가","나"]' && JSON.stringify(over.map((x) => x.name)) === '["가","나"]' && over[0].colors.mine === "#222222");
+		check("이름 바꾸기: 빈 이름·이미 있는 이름·없는 테마는 안 됨", renameSavedLook(two, "가", "나") === null && renameSavedLook(two, "가", "  ") === null && renameSavedLook(two, "없음", "다") === null && renameSavedLook(two, "가", " 다 ")?.[0].name === "다" && renameSavedLook(two, "가", "가") === two);
+		check("지우기", JSON.stringify(dropSavedLook(two, "가").map((x) => x.name)) === '["나"]');
+
+		freshVault();
+		const pl = await plugin();
+		const s = pl.settings;
+		check("처음엔 내 테마 없음", Array.isArray(s.savedLooks) && s.savedLooks.length === 0);
+		s.bubbleLook = { ...DEFAULT_LOOK, mode: "dark", font: "name:나눔", css: ".a { color: red }" };
+		s.bubbleMineColor = "#123456";
+		s.bubbleBgColor = "#abcdef";
+		s.bubbleFontScale = 115;
+		s.bubbleSpeakerColors = { 달: "#000000" };
+		await pl.saveLook(" 밤 ");
+		check("지금 모양 저장: 모드·글꼴·색·크기·CSS, 사람마다 색은 빼고, 테마 칸은 그 테마로", s.savedLooks.length === 1 && s.savedLooks[0].name === "밤" && s.savedLooks[0].look.font === "name:나눔" && s.savedLooks[0].colors.mine === "#123456" && s.savedLooks[0].scale === 115 && !("bubbleSpeakerColors" in s.savedLooks[0]) && s.bubbleLook.theme === "saved:밤" && pl.data.savedLooks.length === 1, JSON.stringify(s.savedLooks));
+		await pl.useMimicLook("default:light", "미믹 기본 (라이트)", { mode: "light" });
+		check("저장된 테마를 입은 채로 다른 테마를 고르면 직전 사용자 설정은 안 생김", s.savedLooks.length === 1 && s.bubbleLook.mode === "light");
+		s.bubbleThemeFont = false;
+		await pl.useMimicLook("saved:밤", "내 테마: 밤", null);
+		check("내 테마를 고르면 저장한 값 그대로 (글꼴 가져오기를 꺼도 글꼴까지), 사람마다 색은 그대로", s.bubbleLook.mode === "dark" && s.bubbleLook.font === "name:나눔" && s.bubbleLook.css === ".a { color: red }" && s.bubbleMineColor === "#123456" && s.bubbleOtherColor === "" && s.bubbleBgColor === "#abcdef" && s.bubbleFontScale === 115 && s.bubbleLook.theme === "saved:밤" && s.bubbleSpeakerColors["달"] === "#000000");
+		// 칸을 직접 고치면 사용자 설정
+		s.bubbleLook.theme = "";
+		s.bubbleOtherColor = "#654321";
+		await pl.useMimicLook("chimaera", "키메라 기본", null);
+		const last = s.savedLooks.find((x: any) => x.name === LAST_CUSTOM);
+		check("저장하지 않은 사용자 설정은 다른 테마를 고를 때 '직전 사용자 설정'으로 남음", !!last && last.colors.other === "#654321" && last.look.mode === "dark" && s.bubbleOtherColor === "" && s.bubbleLook.theme === "chimaera");
+		await pl.useMimicLook("saved:" + LAST_CUSTOM, "내 테마: " + LAST_CUSTOM, null);
+		check("직전 사용자 설정으로 되돌리기", s.bubbleOtherColor === "#654321" && s.bubbleLook.mode === "dark" && s.savedLooks.length === 2);
+		s.bubbleLook.theme = "";
+		s.bubbleMineColor = "#999999";
+		await pl.useMimicLook("saved:" + LAST_CUSTOM, "내 테마: " + LAST_CUSTOM, null);
+		check("직전 사용자 설정을 고를 때도 덮어쓰기 전 값으로 돌아감 (둘이 맞바뀜)", s.bubbleMineColor === "#123456" && s.savedLooks.find((x: any) => x.name === LAST_CUSTOM)?.colors.mine === "#999999");
+		s.bubbleLook = { ...DEFAULT_LOOK };
+		s.bubbleMineColor = s.bubbleOtherColor = s.bubbleBgColor = "";
+		s.bubbleFontScale = 100;
+		const before = JSON.stringify(s.savedLooks);
+		await pl.useMimicLook("default:dark", "미믹 기본 (다크)", { mode: "dark" });
+		check("처음 겉모양 그대로면 남기지 않음", JSON.stringify(s.savedLooks) === before);
+		await pl.useMimicLook("saved:없음", "x", null);
+		check("없는 내 테마는 아무것도 안 바꿈", s.bubbleLook.mode === "dark" && s.bubbleLook.theme === "default:dark");
+		await pl.useMimicLook("saved:밤", "내 테마: 밤", null);
+		check("이름 바꾸기: 겹치는 이름은 안 됨", (await pl.renameLook("밤", LAST_CUSTOM)) === false && s.bubbleLook.theme === "saved:밤");
+		check("이름 바꾸기: 입고 있던 테마면 테마 칸도 따라감", (await pl.renameLook("밤", "새벽")) === true && s.bubbleLook.theme === "saved:새벽" && s.savedLooks.some((x: any) => x.name === "새벽"));
+		await pl.deleteLook("새벽");
+		check("지우기: 지금 모양은 그대로, 테마 칸은 사용자 설정", !s.savedLooks.some((x: any) => x.name === "새벽") && s.bubbleLook.theme === "" && s.bubbleMineColor === "#123456");
+		const pl2: any = new (Chimaera as any)(new App(V));
+		pl2.data = { savedLooks: [{ name: "a", look: "x" }, { name: "a" }] };
+		await pl2.onload();
+		check("불러올 때 이상한 값 정리", pl2.settings.savedLooks.length === 1 && pl2.settings.savedLooks[0].look.mode === "");
 	}
 
 	// ── 최근 검색어 (3.1.0)

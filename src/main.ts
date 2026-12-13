@@ -44,7 +44,7 @@ import { P_INDEX, hasOldMarks, isKakaoFile, migrate, readProps, setProps, splitF
 import { Picked, checkFolder, folderIn, inheritedFrom, keepFolders, outside, setDeep, uncheckFolder } from "./folders";
 import { BubbleOptions, bubbleProcessor, textOn } from "./bubbles";
 import { ChatColors, MIMIC_PLUGIN_ID, isMimicThemePath, readMimicTheme } from "./mimic";
-import { ChatLook, DEFAULT_LOOK, FONT_EXT, FONT_FOLDER, LookMode, cleanLook, fontLabel, lookColors, lookFromMimic, lookPalette, lookStyle } from "./theme";
+import { ChatLook, DEFAULT_LOOK, FONT_EXT, FONT_FOLDER, LAST_CUSTOM, LookMode, SAVED_PREFIX, SavedLook, cleanLook, cleanSavedLooks, dropSavedLook, fontLabel, lookColors, lookFromMimic, lookPalette, lookStyle, putSavedLook, renameSavedLook, sameLook } from "./theme";
 import { ChatIndex, Hit, pushHistory, tokenRegex, tokens } from "./search";
 import { ChimaeraSearchView, SEARCH_VIEW } from "./searchView";
 import { addBookmarkLine, cleanBookmarkName, defaultBookmarkName, isBookmarkLine, sortBookmarks } from "./bookmarks";
@@ -105,6 +105,7 @@ interface Settings {
 	bubbleFontScale: number; // 말풍선 글자 크기, 본문 글자에 대한 % (2.4.0)
 	bubbleLook: ChatLook; // 테마 탭 (3.1.0): 모드·글꼴·말풍선 모양·배경 없음·추가 CSS (색 세 가지와 글자 크기는 위 설정)
 	bubbleThemeFont: boolean; // 테마를 고를 때 글꼴도 가져오기
+	savedLooks: SavedLook[]; // 내 테마: 이름 붙여 저장한 겉모양 (사람마다 색은 빼고)
 	bubbleOpenReading: boolean; // 카톡 노트를 열면 읽기 모드로
 	chatNames: string[]; // 이름 목록: 이 말만 화자로 봄 (비면 키메라가 판단). 카톡을 가져올 때 그 대화 이름이 자동으로 들어감
 
@@ -168,6 +169,7 @@ const DEFAULTS: Settings = {
 	bubbleFontScale: 100,
 	bubbleLook: { ...DEFAULT_LOOK },
 	bubbleThemeFont: true,
+	savedLooks: [],
 	bubbleOpenReading: false,
 	chatNames: [],
 
@@ -255,6 +257,61 @@ function confirmResplit(app: App, rooms: { name: string; unit: string; notes: nu
 		new Setting(m.contentEl)
 			.addButton((b) => b.setButtonText("나중에").onClick(() => { answered = true; m.close(); resolve(false); }))
 			.addButton((b) => b.setButtonText("다시 나누기").setCta().onClick(() => { answered = true; m.close(); resolve(true); }));
+		m.onClose = () => { if (!answered) resolve(false); };
+		m.open();
+	});
+}
+
+/**
+ * 내 테마 이름 묻기. renaming이 있으면 이름 바꾸기 (그 이름 말고 이미 있는 이름은 못 씀),
+ * 없으면 저장 (이미 있는 이름이면 덮어쓰기). 그만두면 null
+ */
+function askLookName(app: App, title: string, start: string, names: string[], renaming: string): Promise<string | null> {
+	return new Promise((resolve) => {
+		const m = new Modal(app);
+		let answered = false;
+		let value = start;
+		m.titleEl.setText(title);
+		const note = m.contentEl.createEl("p", { cls: "setting-item-description" });
+		let ok: ButtonComponent | null = null;
+		const refresh = () => {
+			const n = value.trim();
+			const taken = names.includes(n) && n !== renaming;
+			note.setText(!n ? "이름을 넣어 주십시오." : taken ? (renaming ? "같은 이름의 테마가 이미 있습니다." : "같은 이름의 테마가 있습니다. 저장하면 덮어씁니다.") : "");
+			ok?.setButtonText(taken && !renaming ? "덮어쓰기" : renaming ? "바꾸기" : "저장");
+			ok?.setDisabled(!n || (taken && !!renaming));
+		};
+		const done = () => {
+			const n = value.trim();
+			if (!n || (renaming && names.includes(n) && n !== renaming)) return;
+			answered = true;
+			m.close();
+			resolve(n);
+		};
+		new Setting(m.contentEl).setName("이름").addText((t) => {
+			t.setValue(start).onChange((v) => { value = v; refresh(); });
+			t.inputEl.addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.isComposing) { e.preventDefault(); done(); } });
+			window.setTimeout(() => { t.inputEl.focus(); t.inputEl.select(); }, 0);
+		});
+		new Setting(m.contentEl)
+			.addButton((b) => b.setButtonText("그만두기").onClick(() => { answered = true; m.close(); resolve(null); }))
+			.addButton((b) => { ok = b; b.setCta().onClick(done); });
+		refresh();
+		m.onClose = () => { if (!answered) resolve(null); };
+		m.open();
+	});
+}
+
+/** 내 테마 지우기 전 확인 */
+function confirmDeleteLook(app: App, name: string): Promise<boolean> {
+	return new Promise((resolve) => {
+		const m = new Modal(app);
+		let answered = false;
+		m.titleEl.setText("내 테마 지우기");
+		m.contentEl.createEl("p", { text: `'${name}' 테마를 지우겠습니까? 지금 말풍선 모양은 그대로 둡니다.` });
+		new Setting(m.contentEl)
+			.addButton((b) => b.setButtonText("그만두기").onClick(() => { answered = true; m.close(); resolve(false); }))
+			.addButton((b) => b.setButtonText("지우기").setWarning().onClick(() => { answered = true; m.close(); resolve(true); }));
 		m.onClose = () => { if (!answered) resolve(false); };
 		m.open();
 	});
@@ -521,10 +578,71 @@ export default class Chimaera extends Plugin {
 		return out;
 	}
 
-	/** 테마를 골라 테마 탭 값을 한 번에 바꿈 (사람마다 정한 색은 그대로). 키메라 기본은 처음 겉모양으로 */
+	/** 지금 겉모양 (내 테마로 저장할 값) */
+	currentLook(): Omit<SavedLook, "name"> {
+		const s = this.settings;
+		return {
+			look: { ...s.bubbleLook, theme: "" },
+			colors: { bg: s.bubbleBgColor, mine: s.bubbleMineColor, other: s.bubbleOtherColor },
+			scale: s.bubbleFontScale,
+		};
+	}
+
+	/** 저장하지 않은 사용자 설정이면 '직전 사용자 설정'으로 남김. 처음 겉모양이거나 이미 저장된 것과 같으면 남기지 않음 */
+	private keepLastCustom() {
+		const s = this.settings;
+		if (s.bubbleLook.theme !== "") return;
+		const now = this.currentLook();
+		if (sameLook(now, { look: { ...DEFAULT_LOOK }, colors: { bg: "", mine: "", other: "" }, scale: 100 })) return;
+		if (s.savedLooks.some((x) => sameLook(x, now))) return;
+		s.savedLooks = putSavedLook(s.savedLooks, { name: LAST_CUSTOM, ...now });
+	}
+
+	/** 지금 겉모양을 내 테마로 저장 (같은 이름이면 덮어씀) */
+	async saveLook(name: string) {
+		const s = this.settings;
+		const n = name.trim();
+		if (!n) return;
+		s.savedLooks = putSavedLook(s.savedLooks, { name: n, ...this.currentLook() });
+		s.bubbleLook = { ...s.bubbleLook, theme: SAVED_PREFIX + n };
+		await this.saveSettings();
+		say(`키메라가 '${n}' 테마를 저장했습니다.`);
+	}
+
+	/** 내 테마 이름 바꾸기. 새 이름이 비었거나 이미 있으면 false */
+	async renameLook(from: string, to: string): Promise<boolean> {
+		const s = this.settings;
+		const next = renameSavedLook(s.savedLooks, from, to);
+		if (!next) return false;
+		s.savedLooks = next;
+		if (s.bubbleLook.theme === SAVED_PREFIX + from) s.bubbleLook = { ...s.bubbleLook, theme: SAVED_PREFIX + to.trim() };
+		await this.saveSettings();
+		return true;
+	}
+
+	/** 내 테마 지우기. 지금 입은 값은 그대로 두고 '사용자 설정'으로 */
+	async deleteLook(name: string) {
+		const s = this.settings;
+		s.savedLooks = dropSavedLook(s.savedLooks, name);
+		if (s.bubbleLook.theme === SAVED_PREFIX + name) s.bubbleLook = { ...s.bubbleLook, theme: "" };
+		await this.saveSettings();
+		say(`키메라가 '${name}' 테마를 지웠습니다.`);
+	}
+
+	/** 테마를 골라 테마 탭 값을 한 번에 바꿈 (사람마다 정한 색은 그대로). 키메라 기본은 처음 겉모양으로, 내 테마는 저장한 값 그대로 */
 	async useMimicLook(id: string, label: string, look: any) {
 		const s = this.settings;
-		if (id === "chimaera") {
+		const mine = id.startsWith(SAVED_PREFIX) ? s.savedLooks.find((x) => SAVED_PREFIX + x.name === id) : undefined;
+		if (id.startsWith(SAVED_PREFIX) && !mine) return;
+		const pick = mine ? { ...mine, look: { ...mine.look }, colors: { ...mine.colors } } : null; // 직전 사용자 설정을 고를 때 덮어쓰기 전에 떠 둠
+		this.keepLastCustom();
+		if (pick) {
+			s.bubbleLook = { ...pick.look, theme: id };
+			s.bubbleMineColor = pick.colors.mine;
+			s.bubbleOtherColor = pick.colors.other;
+			s.bubbleBgColor = pick.colors.bg;
+			s.bubbleFontScale = pick.scale;
+		} else if (id === "chimaera") {
 			s.bubbleLook = { ...DEFAULT_LOOK, theme: id, font: s.bubbleThemeFont ? "" : s.bubbleLook.font };
 			s.bubbleMineColor = s.bubbleOtherColor = s.bubbleBgColor = "";
 			s.bubbleFontScale = 100;
@@ -842,6 +960,7 @@ export default class Chimaera extends Plugin {
 		delete saved.indexEnabled; // 2.1.0에서 인덱스 '사용' 토글이 없어짐 (늘 켜짐)
 		if (saved.bubbleSpeakerColors && (typeof saved.bubbleSpeakerColors !== "object" || Array.isArray(saved.bubbleSpeakerColors))) delete saved.bubbleSpeakerColors;
 		saved.bubbleLook = cleanLook(saved.bubbleLook);
+		saved.savedLooks = cleanSavedLooks(saved.savedLooks);
 		this.settings = Object.assign({}, DEFAULTS, saved);
 
 		this.settingTab = new ChimaeraSettingTab(this.app, this);
@@ -3564,7 +3683,11 @@ class ChimaeraSettingTab extends PluginSettingTab {
 			themeDrop = d;
 			d.addOption("", "사용자 설정");
 			d.setValue("");
-			void pl.mimicLooks().then((list) => {
+			// 내 테마가 맨 위 (직전 사용자 설정은 내 테마 끝에)
+			const saved = [...s.savedLooks.filter((x) => x.name !== LAST_CUSTOM), ...s.savedLooks.filter((x) => x.name === LAST_CUSTOM)]
+				.map((x) => ({ id: SAVED_PREFIX + x.name, label: `내 테마: ${x.name}`, look: null as any }));
+			void pl.mimicLooks().then((mimic) => {
+				const list = [...saved, ...mimic];
 				for (const t of list) d.addOption(t.id, t.label);
 				if (list.some((t) => t.id === l.theme)) d.setValue(l.theme);
 				d.onChange(async (v) => {
@@ -3577,9 +3700,31 @@ class ChimaeraSettingTab extends PluginSettingTab {
 			});
 		});
 		themeRow.setDesc("미믹이 없어도 mimic-themes 폴더의 테마 파일은 목록에 나옵니다.");
+		const current = l.theme.startsWith(SAVED_PREFIX) ? s.savedLooks.find((x) => SAVED_PREFIX + x.name === l.theme) : undefined;
+		const mineRow = new Setting(el)
+			.setName("내 테마")
+			.setDesc("지금 모드·글꼴·색·말풍선 모양·글자 크기·추가 CSS를 이름 붙여 저장합니다. 사람마다 색은 들어가지 않습니다. 저장하지 않은 채로 다른 테마를 고르면 바로 전 값을 '직전 사용자 설정'으로 남깁니다.");
+		mineRow.addButton((b) => b.setButtonText("지금 모양 저장").onClick(async () => {
+			const name = await askLookName(this.app, "지금 모양 저장", current?.name ?? "", s.savedLooks.map((x) => x.name), "");
+			if (name === null) return;
+			await pl.saveLook(name);
+			this.refreshSoon();
+		}));
+		if (current) {
+			mineRow.addButton((b) => b.setButtonText("이름 바꾸기").onClick(async () => {
+				const name = await askLookName(this.app, "이름 바꾸기", current.name, s.savedLooks.map((x) => x.name), current.name);
+				if (name === null) return;
+				if (await pl.renameLook(current.name, name)) this.refreshSoon();
+			}));
+			mineRow.addButton((b) => b.setButtonText("지우기").setWarning().onClick(async () => {
+				if (!(await confirmDeleteLook(this.app, current.name))) return;
+				await pl.deleteLook(current.name);
+				this.refreshSoon();
+			}));
+		}
 		new Setting(el)
 			.setName("테마를 고를 때 글꼴도 가져오기")
-			.setDesc("끄면 테마를 골라도 지금 글꼴을 그대로 둡니다.")
+			.setDesc("끄면 테마를 골라도 지금 글꼴을 그대로 둡니다. 내 테마는 늘 저장한 글꼴로 돌아갑니다.")
 			.addToggle((t) => t.setValue(s.bubbleThemeFont).onChange(async (v) => { s.bubbleThemeFont = v; await save(); }));
 
 		new Setting(el).setName("모양").setHeading();
