@@ -1270,6 +1270,22 @@ async function plugin() {
 		freshVault();
 		const pl2 = await plugin();
 		check("스니펫 폴더가 없으면 빈 목록", (await pl2.loadSnippetFonts()).length === 0);
+		// 지운 노트·폴더는 노트 목록·경로 설정에서도 빠짐 (3.3.0)
+		freshVault();
+		wr("인물/보라.md", "x\n");
+		wr("인물/달.md", "y\n");
+		wr("밖/별.md", "z\n");
+		fs.mkdirSync(path.join(V, "카톡방"), { recursive: true });
+		const pl3 = await plugin();
+		pl3.settings.linkTitleExcludes = ["인물/보라.md", "인물/달.md", "밖/별.md", "없는/노트.md"];
+		pl3.settings.kakaoOutputFolder = "카톡방";
+		check("있는 것만 두면 바뀌는 것은 없는 노트 하나", pl3.keepPathPicks((p: string) => exists(p)) === true && pl3.settings.linkTitleExcludes.length === 3 && pl3.settings.kakaoOutputFolder === "카톡방");
+		const { outside } = await import("../src/folders");
+		pl3.keepPathPicks(outside("인물"));
+		check("폴더를 지우면 그 안 노트가 빠짐", JSON.stringify(pl3.settings.linkTitleExcludes) === JSON.stringify(["밖/별.md"]));
+		pl3.keepPathPicks(outside("카톡방"));
+		check("카톡 폴더를 만들 곳이 지워지면 볼트 맨 바깥", pl3.settings.kakaoOutputFolder === "");
+		check("바뀐 게 없으면 거짓", pl3.keepPathPicks((p: string) => exists(p)) === false);
 	}
 
 	console.log(failed ? `\n실패 ${failed}개` : "\n전부 통과");

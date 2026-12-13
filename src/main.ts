@@ -1010,10 +1010,15 @@ export default class Chimaera extends Plugin {
 		const folderChanged = () => this.settingTab?.refresh();
 		this.registerEvent(this.app.vault.on("create", (f) => { if (f instanceof TFolder) folderChanged(); }));
 		this.registerEvent(this.app.vault.on("delete", (f) => {
-			if (!(f instanceof TFolder)) return;
-			// 지워진 폴더(와 그 안쪽)는 골라 둔 목록에서도 뺌. 남아 있으면 아무것도 안 골랐는데 "폴더 1개 고름"으로 뜸
-			if (this.keepFolderPicks(outside(f.path))) void this.saveSettings();
-			folderChanged();
+			// 지운 노트(지운 폴더 안 노트 포함)는 '제목으로는 안 찾을 노트'에서도 뺌 (3.3.0)
+			const gone = f instanceof TFolder ? outside(f.path) : (p: string) => p !== f.path;
+			let dirty = this.keepPathPicks(gone);
+			if (f instanceof TFolder) {
+				// 지워진 폴더(와 그 안쪽)는 골라 둔 목록에서도 뺌. 남아 있으면 아무것도 안 골랐는데 "폴더 1개 고름"으로 뜸
+				if (this.keepFolderPicks(gone)) dirty = true;
+				folderChanged();
+			}
+			if (dirty) void this.saveSettings();
 		}));
 		addIcon(ICON_ID, ICON_SVG);
 		this.addRibbonIcon(ICON_ID, "키메라", () => new ChimaeraModal(this.app, this).open());
@@ -1169,13 +1174,29 @@ export default class Chimaera extends Plugin {
 		}));
 		this.app.workspace.onLayoutReady?.(() => {
 			// 키메라가 꺼져 있던 사이에 지워진 폴더도 골라 둔 목록에서 뺌
-			if (this.keepFolderPicks((p) => this.app.vault.getAbstractFileByPath(p) instanceof TFolder)) void this.saveSettings();
+			const folderThere = (p: string) => this.app.vault.getAbstractFileByPath(p) instanceof TFolder;
+			const picks = this.keepFolderPicks(folderThere);
+			const paths = this.keepPathPicks((p) => this.app.vault.getAbstractFileByPath(p) !== null);
+			if (picks || paths) void this.saveSettings();
 			// 화자 이름 목록을 미리 모아 둠 (말풍선이 "참고: …" 같은 내용 줄을 이름으로 오해하지 않게)
 			this.chatIndex.load().then(() => this.rerenderPreviews());
 		});
 	}
 
 	chatIndex!: ChatIndex;
+
+	/**
+	 * 폴더 고르기 칸 말고 경로 하나·노트 목록으로 남긴 설정에서 keep이 거짓인 경로를 뺌 (3.3.0). 바뀐 게 있으면 참.
+	 * 카톡 폴더를 만들 곳이 없어지면 볼트 맨 바깥(고르는 칸에 보이는 대로). 책갈피 폴더는 넣을 때 다시 만드니 그대로
+	 */
+	keepPathPicks(keep: (path: string) => boolean): boolean {
+		const s = this.settings;
+		let changed = false;
+		const ex = s.linkTitleExcludes.filter(keep);
+		if (ex.length !== s.linkTitleExcludes.length) { s.linkTitleExcludes = ex; changed = true; }
+		if (s.kakaoOutputFolder && !keep(s.kakaoOutputFolder)) { s.kakaoOutputFolder = ""; changed = true; }
+		return changed;
+	}
 
 	/** 설정의 폴더 고르기 칸마다 keep이 거짓인 경로를 뺌. 바뀐 게 있으면 참 */
 	keepFolderPicks(keep: (path: string) => boolean): boolean {
