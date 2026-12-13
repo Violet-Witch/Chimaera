@@ -33,7 +33,7 @@ import {
 	monthKey,
 	toBlocks,
 } from "./kakao";
-import { findMessage, replyTarget, titleDate } from "./chat";
+import { findMessage, replyTarget, splitBlockId, titleDate } from "./chat";
 import { settleScroll, watchBlockLinks } from "./follow";
 import { filterInOrder, orderReplies, replyMessages, shortDate } from "./replies";
 import { DayPiece, NoteParts, buildNote, layoutPath, mergePieces, mergeProps, noteKind, relink, splitNote, subDate, unitKey } from "./resplit";
@@ -1058,7 +1058,7 @@ export default class Chimaera extends Plugin {
 			known: this.chatIndex.known,
 			names: new Set(s.chatNames),
 			inScope: (path) => this.inBubbleScope(path),
-			onMenu: (x, y, id, sourcePath, text, line) => this.bubbleMenu(x, y, id, sourcePath, text, line),
+			onMenu: (x, y, id, sourcePath, text, line, idLine) => this.bubbleMenu(x, y, id, sourcePath, text, line, idLine),
 			quote: (link, sourcePath) => this.quoteOf(link, sourcePath),
 			openLink: (link, sourcePath) => {
 				void this.replySource(link, sourcePath).then((hit) => {
@@ -1181,33 +1181,45 @@ export default class Chimaera extends Plugin {
 		}));
 	}
 
-	/** 편집 화면: 커서가 있는 줄 위에 답장 링크 (빈 줄이면 그 자리에) */
+	/** 편집 화면: 커서가 있는 줄 위에 답장 링크 (빈 줄이면 그 자리에).
+	 *  바로 윗줄 끝에 블록 ID(^…)가 있으면 빈 줄을 하나 두어, 링크가 윗 메시지 문단에 붙어 그 ID가 깨지지 않게 */
 	async insertReply(editor: Editor, sourcePath: string) {
 		const link = await this.pickReply(sourcePath, editor.getCursor().line, editor.getValue());
 		if (!link) return;
 		const line = editor.getCursor().line;
 		const text = editor.getLine(line);
-		if (text.trim() === "") editor.replaceRange(link, { line, ch: 0 }, { line, ch: text.length });
-		else editor.replaceRange(link + "\n", { line, ch: 0 });
+		const gap = line > 0 && endsWithBlockId(editor.getLine(line - 1)) ? "\n" : "";
+		if (text.trim() === "") editor.replaceRange(gap + link, { line, ch: 0 }, { line, ch: text.length });
+		else editor.replaceRange(gap + link + "\n", { line, ch: 0 });
 	}
 
-	/** 말풍선 메뉴의 답장 달기: 그 메시지 바로 위에 답장 링크 (이미 있으면 바꿈) */
-	async replyAt(sourcePath: string, line: number) {
+	/** 말풍선 메뉴의 답장 달기: 그 메시지 바로 위에 답장 링크 (이미 있으면 바꿈).
+	 *  말풍선의 줄 번호는 그릴 때 값이라, 그 위에 줄이 늘거나 줄었으면 어긋남 → 쓰기 직전에 블록 ID로 지금 자리를 다시 찾음 */
+	async replyAt(sourcePath: string, line: number, id: string | null = null, idLine = -1) {
 		const f = this.app.vault.getAbstractFileByPath(sourcePath);
 		if (!(f instanceof TFile)) return;
 		const link = await this.pickReply(sourcePath, line);
 		if (!link) return;
-		await this.app.vault.process(f, (old) => insertReplyLine(old, line, link));
+		let lost = false;
+		await this.app.vault.process(f, (old) => {
+			const at = currentMessageLine(old.split("\n"), line, id, idLine);
+			if (at < 0) {
+				lost = true;
+				return old;
+			}
+			return insertReplyLine(old, at, link);
+		});
+		if (lost) warn("답장할 메시지 자리를 찾지 못했습니다. 노트를 다시 연 뒤 해 주십시오.");
 	}
 
 	/** 말풍선 우클릭·길게 누르기 메뉴 (2.2.0) */
-	bubbleMenu(x: number, y: number, id: string | null, sourcePath: string, text = "", line = -1) {
+	bubbleMenu(x: number, y: number, id: string | null, sourcePath: string, text = "", line = -1, idLine = -1) {
 		const menu = new Menu();
 		const sel = window.getSelection()?.toString() ?? "";
 		if (sel) menu.addItem((i) => i.setTitle("복사").setIcon("copy").onClick(() => void navigator.clipboard.writeText(sel)));
 		menu.addItem((i) => i.setTitle("책갈피에 넣기").setIcon("bookmark-plus").onClick(() => this.openBookmarkModal(id, sourcePath, text)));
 		menu.addItem((i) => i.setTitle("책갈피 링크 복사").setIcon("bookmark").onClick(() => void this.copyBookmark(id, sourcePath)));
-		if (line >= 0) menu.addItem((i) => i.setTitle("답장으로 만들기").setIcon("reply").onClick(() => void this.replyAt(sourcePath, line)));
+		if (line >= 0) menu.addItem((i) => i.setTitle("답장으로 만들기").setIcon("reply").onClick(() => void this.replyAt(sourcePath, line, id, idLine)));
 		menu.showAtPosition({ x, y });
 	}
 
@@ -2256,13 +2268,38 @@ class ReplyPicker extends FuzzySuggestModal<ReplyItem> {
 	}
 }
 
-/** line 번째 줄(메시지 첫 줄) 바로 위에 답장 링크 줄. 바로 위가 이미 답장 링크면 바꿈 */
+/** 줄 끝에 블록 ID(^…)가 있는지. 그 아래에 줄을 바로 붙이면 같은 문단이 되어 ID가 글자로 드러남 */
+export const endsWithBlockId = (line: string) => splitBlockId(line).id !== null;
+
+/** line 번째 줄(메시지 첫 줄) 바로 위에 답장 링크 줄. 바로 위가 이미 답장 링크면 바꿈.
+ *  링크 바로 위가 블록 ID로 끝나는 다른 메시지면 사이에 빈 줄을 둠 */
 export function insertReplyLine(text: string, line: number, link: string): string {
 	const lines = text.split("\n");
 	if (line < 0 || line > lines.length) return text;
-	if (line > 0 && replyTarget(lines[line - 1])) lines[line - 1] = link;
-	else lines.splice(line, 0, link);
+	let at = line;
+	if (line > 0 && replyTarget(lines[line - 1])) {
+		lines[line - 1] = link;
+		at = line - 1;
+	} else lines.splice(line, 0, link);
+	if (at > 0 && endsWithBlockId(lines[at - 1])) lines.splice(at, 0, "");
 	return lines.join("\n");
+}
+
+/** 그릴 때 줄 번호(line)와 ID 줄(idLine)로 지금 노트에서 그 메시지 첫 줄을 찾음. 못 찾으면 -1.
+ *  ID가 있으면 지금 ID 줄과의 차이만큼 옮김 (같은 ID가 여럿이면 원래 자리에 가장 가까운 것) */
+export function currentMessageLine(lines: string[], line: number, id: string | null, idLine: number): number {
+	let at = line;
+	if (id && idLine >= 0) {
+		let now = -1;
+		lines.forEach((l, j) => {
+			if (splitBlockId(l).id === id && (now < 0 || Math.abs(j - idLine) < Math.abs(now - idLine))) now = j;
+		});
+		if (now < 0) return -1;
+		at = line + (now - idLine);
+	}
+	const t = lines[at];
+	if (t === undefined || t.trim() === "" || replyTarget(t)) return -1;
+	return at;
 }
 
 class BookmarkModal extends Modal {

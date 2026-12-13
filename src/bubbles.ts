@@ -3,7 +3,7 @@
 // 옵시디언이 그린 문단(<p>)을 줄바꿈(<br>)마다 잘라 줄 단위로 나누고, 줄마다 chat.ts로 읽은 결과대로 말풍선에 옮겨 담음.
 // 옵시디언이 만든 노드를 그대로 옮기니 본문 안 링크도 그대로 눌림.
 import type { MarkdownPostProcessorContext } from "obsidian";
-import { ChatLine, messageBlockId, parseChat } from "./chat";
+import { ChatLine, messageBlockId, messageBlockLine, parseChat } from "./chat";
 import { P_COUNT, P_DAYS } from "./marks";
 
 export interface BubbleOptions {
@@ -18,7 +18,8 @@ export interface BubbleOptions {
 	// 말풍선 우클릭·길게 누르기 (2.2.0). id: 그 메시지의 블록 ID (옛 노트면 null)
 	// text: 그 말풍선 글자 (책갈피 이름 기본값용)
 	// line: 그 메시지 첫 줄 번호 (답장 달기에서 링크를 넣을 자리)
-	onMenu?: (x: number, y: number, id: string | null, sourcePath: string, text: string, line: number) => void;
+	/** line: 그릴 때 메시지 첫 줄, idLine: 그릴 때 블록 ID가 붙은 줄. 노트가 바뀌었을 수 있어 쓸 때 ID로 다시 찾음 */
+	onMenu?: (x: number, y: number, id: string | null, sourcePath: string, text: string, line: number, idLine: number) => void;
 	// 답장 인용 상자 (3.1.0): 답장 링크 → 원래 메시지 화자·글자. 못 찾으면 null
 	quote?: (link: string, sourcePath: string) => Promise<{ speaker: string | null; text: string } | null>;
 	openLink?: (link: string, sourcePath: string) => void; // 인용 상자를 누르면 원래 메시지로
@@ -267,11 +268,12 @@ export function bubbleProcessor(getOpt: () => BubbleOptions | null) {
 			if (c.kind === "cont") row.addClass("is-joined", "is-join-top");
 			const start = msgStart(chat, i);
 			const id = messageBlockId(chat, start);
+			const idLine = messageBlockLine(chat, start);
 			bubble = row.createDiv({ cls: "chimaera-bubble", attr: { "data-msg": String(start), ...(id ? { "data-block": id } : {}) } });
 			const onMenu = opt.onMenu;
 			if (onMenu) {
 				const el = bubble;
-				attachMenu(el, (x, y) => onMenu(x, y, id, ctx.sourcePath, el.innerText, start));
+				attachMenu(el, (x, y) => onMenu(x, y, id, ctx.sourcePath, el.innerText, start, idLine));
 			}
 			if (c.kind === "start" && c.reply) {
 				row.addClass("is-reply");

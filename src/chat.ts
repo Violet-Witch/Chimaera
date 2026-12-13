@@ -94,6 +94,21 @@ export function blockIdNumber(id: string): number | null {
 }
 
 /** chat[start]에서 시작하는 메시지의 블록 ID (마지막 것). 없으면 null */
+/** 메시지 블록 ID가 붙은 줄 번호 (messageBlockId와 같은 줄). 없으면 -1 */
+export function messageBlockLine(chat: ChatLine[], start: number): number {
+	let at = chat[start]?.id ? start : -1;
+	for (let j = start + 1; j < chat.length; j++) {
+		const k = chat[j].kind;
+		if (k === "cont") {
+			if (chat[j].id) at = j;
+			continue;
+		}
+		if (k === "blank") continue;
+		break;
+	}
+	return at;
+}
+
 export function messageBlockId(chat: ChatLine[], start: number): string | null {
 	let id = chat[start]?.id ?? null;
 	for (let j = start + 1; j < chat.length; j++) {

@@ -11,8 +11,8 @@ import { applyInline, removeAll, renameInRecords } from "../src/links";
 import { KakaoMessage, buildDayFile, buildPeriodFile, escapeMarkdown, groupByDay, mergeDayFile, mergePeriodFile, toBlocks } from "../src/kakao";
 import { applyBottom } from "../src/links";
 import { migrate, readProps, setProps, splitFrontmatter } from "../src/marks";
-import { GAP, NBSP, countNames, findMessage, messageBlockId, parseChat, replyTarget, titleDate, unescapeMd, visible } from "../src/chat";
-import { insertReplyLine } from "../src/main";
+import { GAP, NBSP, countNames, findMessage, messageBlockId, messageBlockLine, parseChat, replyTarget, titleDate, unescapeMd, visible } from "../src/chat";
+import { currentMessageLine, endsWithBlockId, insertReplyLine } from "../src/main";
 import { buildUnits, pushHistory, tokenRegex, tokens } from "../src/search";
 import { FOLLOW_KEYS, guessRoom, readRoom, resolveRoom, roomNameOf, roomText } from "../src/rooms";
 import { buildNote, layoutPath, relink, splitNote, subDate } from "../src/resplit";
@@ -570,6 +570,21 @@ async function plugin() {
 		const quoteSrc = ["보라: 사과 먹을래", `${GAP}`, "빨간 거 ^k240105-001", "", "달: 좋아 ^k240105-002"];
 		check("블록 ID로 원래 메시지 찾기 (여러 줄)", JSON.stringify(findMessage(quoteSrc, "k240105-001", new Set(), names)) === '{"speaker":"보라","lines":["사과 먹을래","","빨간 거"]}' && findMessage(quoteSrc, "k240105-002")?.speaker === "달" && findMessage(quoteSrc, "k999") === null);
 		check("답장 달기: 메시지 위에 링크 줄, 이미 있으면 바꿈", insertReplyLine("a\nb\nc", 1, "[[x#^k1]]") === "a\n[[x#^k1]]\nb\nc" && insertReplyLine("a\n[[y#^k2]]\nb", 2, "[[x#^k1]]") === "a\n[[x#^k1]]\nb");
+		{
+			const note = ["전혜인: 사진 ^k241103-028", "", "전혜인: 사진 ^k241103-029", "", "슈슈: ㅋㅋ ^k241103-030"].join("\n");
+			check("답장 달기: 빈 줄로 나뉜 메시지 위에 링크", insertReplyLine(note, 2, "[[#^k241103-020]]") === ["전혜인: 사진 ^k241103-028", "", "[[#^k241103-020]]", "전혜인: 사진 ^k241103-029", "", "슈슈: ㅋㅋ ^k241103-030"].join("\n"));
+			check("답장 달기: 바로 위가 ID 줄이면 빈 줄을 둠", insertReplyLine("a ^k1\nb ^k2", 1, "[[#^k0]]") === "a ^k1\n\n[[#^k0]]\nb ^k2");
+			check("답장 달기: ID 줄에 붙은 옛 링크를 바꿀 때도 떼어 놓음", insertReplyLine("a ^k1\n[[#^k9]]\nb ^k2", 2, "[[#^k0]]") === "a ^k1\n\n[[#^k0]]\nb ^k2");
+			check("ID 끝 줄 알아보기", endsWithBlockId("전혜인: 사진 ^k241103-028") && !endsWithBlockId("[[#^k241103-020]]"));
+			// 말풍선을 그린 뒤 위에 한 줄이 늘었을 때 (그릴 때 029 첫 줄 = 2)
+			const grown = ["[[#^k241103-001]]", ...note.split("\n")];
+			check("그린 뒤 위에 줄이 늘어도 ID로 지금 자리를 찾음", currentMessageLine(grown, 2, "k241103-029", 2) === 3);
+			check("줄 수가 그대로면 그 자리", currentMessageLine(note.split("\n"), 2, "k241103-029", 2) === 2);
+			check("ID가 사라졌으면 못 찾음", currentMessageLine(["a", "", "b"], 2, "k241103-029", 2) === -1);
+			check("ID 없는 메시지는 그 줄이 빈 줄이면 못 찾음", currentMessageLine(["a", "", "b"], 1, null, -1) === -1 && currentMessageLine(["a", "", "b"], 2, null, -1) === 2);
+			const after = insertReplyLine(grown.join("\n"), currentMessageLine(grown, 2, "k241103-029", 2), "[[#^k241103-020]]").split("\n");
+			check("어긋난 경우에도 029 바로 위, 028은 그대로", after[1] === "전혜인: 사진 ^k241103-028" && after[2] === "" && after[3] === "[[#^k241103-020]]" && after[4] === "전혜인: 사진 ^k241103-029", after);
+		}
 		const old = "---\nchimaera-count: 2\n---\n보라: 사과\n[[2024.01.05#^k240105-001]]\n달: 맛있겠다\n";
 		const conv = toBlocks(old, "2024.01.05", new Set(), names);
 		check("업데이트해도 답장 링크는 메시지에 붙어 있음", conv.includes("[[2024.01.05#^k240105-001]]\n달: 맛있겠다 ^k240105-002"), JSON.stringify(conv));
@@ -886,6 +901,7 @@ async function plugin() {
 		check("줄 읽기: 메시지 사이 빈 줄 다음은 새 메시지", c[7].kind === "blank" && c[8].kind === "start" && c[8].speaker === "유삐" && c[8].text === "^ 꺾쇠", JSON.stringify(c.slice(7)));
 		const units = buildUnits({ basename: "2024.03.09", stat: { ctime: 0 } } as any, buildDayFile(day, opt)!, true, new Set());
 		check("검색: 말풍선 하나가 결과 하나, ID 없이", units.length === 3 && units[1].speaker === "달" && units[1].text.includes("둘째 문단") && units.every((u) => !u.text.includes("^k")), JSON.stringify(units.map((u) => u.text)));
+		check("블록 ID 줄 번호", messageBlockLine(c, 2) >= 2 && messageBlockLine(c, 0) >= 0 && messageBlockLine(parseChat(["보라: 옛", "달: 모양"]), 0) === -1);
 		check("메시지의 블록 ID", messageBlockId(c, 2) === "k240309-002" && messageBlockId(c, 0) === "k240309-001" && messageBlockId(parseChat(["보라: 옛", "달: 모양"]), 0) === null);
 
 		// 남의 대사를 인용한 메시지: "엄마: (말)" 줄이 새 화자로 읽히면 안 됨
