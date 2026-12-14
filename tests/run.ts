@@ -18,7 +18,7 @@ import { FOLLOW_KEYS, appLabel, bandRoomName, guessRoom, readRoom, resolveRoom, 
 import { buildNote, layoutPath, relink, splitNote, subDate } from "../src/resplit";
 import { addBookmarkLine, bookmarkKey, cleanBookmarkName, defaultBookmarkName, sortBookmarks } from "../src/bookmarks";
 import { EXAMPLE_LANG, parseExample } from "../src/example";
-import { paintColors, paintSpeaker } from "../src/bubbles";
+import { isMe, paintColors, paintSpeaker } from "../src/bubbles";
 import { MIMIC_KAKAO, MIMIC_MEMO, hexColor, isMimicThemePath, kakaoColors, pickMimicLook, readMimicTheme } from "../src/mimic";
 import { CHAT_ROOT, DEFAULT_LOOK, chatRoot, lookHost, lookKey, lookClasses, GLOBAL_LOOK, LAST_CUSTOM, cleanLook, cleanSavedLooks, dropSavedLook, putSavedLook, renameSavedLook, snippetFonts, fontCss, lookColors, lookFromMimic, lookPalette, mapSelector, mimicCssToChimaera, scopeChatCss } from "../src/theme";
 import { guideText } from "../src/guide";
@@ -1360,6 +1360,26 @@ async function plugin() {
 		const { guideText } = await import("../src/guide");
 		check("사용법: 채팅방마다 테마", guideText().includes("**채팅방마다 테마**") && guideText().includes("'테마 탭 따르기'"));
 		check("말풍선 보기를 끄면 스타일 없음", pl.bubbleOptions("방A/2024/2024.01.01.md") === null);
+	}
+
+	// ── 다른 내 이름 (3.5.1)
+	console.log("다른 내 이름");
+	{
+		check("내 이름 여러 개: 하나라도 맞으면 내 말", isMe({ myName: "보라", myNames: new Set(["보라", "보라돌이"]) }, "보라돌이") && isMe({ myName: "보라", myNames: new Set(["보라", "보라돌이"]) }, "보라") && !isMe({ myName: "보라", myNames: new Set(["보라", "보라돌이"]) }, "달") && !isMe({ myName: "보라" }, "보라돌이") && isMe({ myName: "보라" }, "보라") && !isMe({ myName: "" }, ""));
+		freshVault();
+		const pl = await plugin();
+		check("기본은 다른 내 이름 없음", Array.isArray(pl.settings.bubbleMyOtherNames) && pl.settings.bubbleMyOtherNames.length === 0 && pl.myNames().size === 0);
+		pl.settings.bubbleEnabled = true;
+		pl.settings.bubbleMyName = "보라";
+		pl.settings.bubbleMyOtherNames = ["보라돌이", " ", "보라"];
+		const names = [...pl.myNames()];
+		check("말풍선에 내 이름 전부가 넘어감 (빈 이름·겹친 이름은 하나로)", JSON.stringify(names) === JSON.stringify(["보라", "보라돌이"]) && pl.bubbleOptions("x.md").myNames.has("보라돌이") && pl.bubbleOptions("x.md").myName === "보라");
+		pl.data = { bubbleMyOtherNames: "보라돌이" };
+		await pl.onload();
+		check("이상한 값은 빈 목록으로", Array.isArray(pl.settings.bubbleMyOtherNames) && pl.settings.bubbleMyOtherNames.length === 0);
+		pl.data = { bubbleMyName: "보라", bubbleMyOtherNames: ["보라돌이", 3, ""] };
+		await pl.onload();
+		check("글자인 이름만 남김", JSON.stringify(pl.settings.bubbleMyOtherNames) === '["보라돌이"]');
 	}
 
 	console.log(failed ? `\n실패 ${failed}개` : "\n전부 통과");

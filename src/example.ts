@@ -7,7 +7,7 @@
 //   보라: 아침 뭐 먹지  이름: 내용 = 새 말풍선
 //   둘째 줄           이름 없는 줄 = 바로 위 말풍선에 이어짐
 //   나: 좋아           '나' 또는 설정의 '내 이름'이면 오른쪽
-import { paintColors, paintLook, paintSpeaker, textOn } from "./bubbles";
+import { isMe, paintColors, paintLook, paintSpeaker, textOn } from "./bubbles";
 
 export const EXAMPLE_LANG = "chimaera-chat";
 
@@ -51,6 +51,7 @@ export function parseExample(src: string): ExampleItem[] {
 
 export interface ExampleOptions {
 	myName: string;
+	myNames?: ReadonlySet<string>;
 	mineColor: string;
 	otherColor: string;
 	speakerColors?: Record<string, string>;
@@ -83,7 +84,7 @@ export function exampleProcessor(getOpt: () => ExampleOptions) {
 				prev = "";
 				continue;
 			}
-			const mine = it.speaker === "나" || (!!opt.myName && it.speaker === opt.myName);
+			const mine = it.speaker === "나" || isMe(opt, it.speaker);
 			const row = box.createDiv({ cls: `chimaera-msg ${mine ? "is-mine" : "is-other"}` });
 			paintSpeaker(row, opt.speakerColors, it.speaker === "나" && opt.myName ? opt.myName : it.speaker);
 			if (!mine && it.speaker !== prev) row.createDiv({ cls: "chimaera-msg-name", text: it.speaker });

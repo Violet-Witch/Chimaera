@@ -639,3 +639,8 @@ body.is-phone .chimaera-bookmark-modal .setting-item-description {
 .chimaera-settings .chimaera-css .setting-item-control {
   flex-basis: 100%;
 }
+/* 다른 내 이름 목록 (3.5.1): 더한 이름은 한 칸 들여서 */
+.chimaera-settings .chimaera-sub-row {
+  padding-left: var(--size-4-6);
+  border-top: none;
+}

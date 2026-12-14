@@ -9,6 +9,7 @@ import { LOOK_CLASSES } from "./theme";
 
 export interface BubbleOptions {
 	myName: string;
+	myNames?: ReadonlySet<string>; // 오른쪽에 둘 내 이름 전부 (3.5.1). 없으면 myName 하나
 	mineColor: string; // 비면 테마 기본색
 	otherColor: string;
 	speakerColors?: Record<string, string>; // 사람마다 말풍선 색 (3.1.0): 이름 → #rrggbb. 없는 이름은 내/상대 색
@@ -199,6 +200,12 @@ export function paintColors(el: HTMLElement, mine: string, other: string): void 
 	}
 }
 
+/** 내 이름 중 하나인지 (내 이름 + 다른 내 이름) */
+export function isMe(opt: { myName: string; myNames?: ReadonlySet<string> }, speaker: string | null): boolean {
+	if (!speaker) return false;
+	return opt.myNames ? opt.myNames.has(speaker) : !!opt.myName && speaker === opt.myName;
+}
+
 /** 겉모양 표시를 상자에 붙임 (3.5.0, 전에는 body에). 키메라 테마 CSS는 data-chimaera-look으로 그 상자만 찾음 */
 export function paintLook(el: HTMLElement, key: string | undefined, cls: string[] | undefined): void {
 	if (!key) return;
@@ -267,7 +274,7 @@ export function bubbleProcessor(getOpt: (sourcePath: string) => BubbleOptions | 
 				continue;
 			}
 			// 이름 없이 쓴 답장(speaker "")은 내 말
-			const mine = c.speaker === "" || (!!opt.myName && c.speaker === opt.myName);
+			const mine = c.speaker === "" || isMe(opt, c.speaker);
 			const who = c.speaker === "" ? opt.myName : c.speaker;
 			// data-name: 미믹 테마의 사람마다 꾸미기([data-name="…"])가 먹게
 			const row = box.createDiv({ cls: `chimaera-msg ${mine ? "is-mine" : "is-other"}`, attr: who ? { "data-name": who } : {} });
@@ -321,7 +328,7 @@ function replyBox(link: string, sourcePath: string, opt: BubbleOptions, mine: bo
 			quote.setText("원래 메시지를 찾지 못했습니다");
 			return;
 		}
-		const who = q.speaker === null ? "" : (opt.myName && q.speaker === opt.myName) || q.speaker === "" ? "나" : q.speaker;
+		const who = q.speaker === null ? "" : isMe(opt, q.speaker) || q.speaker === "" ? "나" : q.speaker;
 		head.setText(who ? `${who}에게 답장` : "답장");
 		quote.setText(q.text);
 	});

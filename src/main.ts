@@ -97,7 +97,8 @@ interface Settings {
 	bubbleDeep: string[];
 	bubbleOff: string[];
 	settingsTab: string; // 설정 화면에서 마지막에 본 탭
-	bubbleMyName: string; // 오른쪽에 둘 이름
+	bubbleMyName: string; // 오른쪽에 둘 이름 (이름 없이 쓴 답장도 이 이름)
+	bubbleMyOtherNames: string[]; // 오른쪽에 같이 둘 다른 내 이름 (3.5.1, 앱마다 내 이름이 다를 때)
 	bubbleMineColor: string; // 비면 테마 기본색
 	bubbleOtherColor: string;
 	bubbleSpeakerColors: Record<string, string>; // 사람마다 말풍선 색 (3.1.0): 이름 → #rrggbb
@@ -162,6 +163,7 @@ const DEFAULTS: Settings = {
 	bubbleOff: [],
 	settingsTab: "link",
 	bubbleMyName: "",
+	bubbleMyOtherNames: [],
 	bubbleMineColor: "",
 	bubbleOtherColor: "",
 	bubbleSpeakerColors: {},
@@ -489,6 +491,12 @@ export default class Chimaera extends Plugin {
 		document.body?.removeClass("chimaera-hide-rooms");
 		window.clearTimeout(this.roomLookTimer);
 		this.lookEl?.remove();
+	}
+
+	/** 오른쪽에 둘 내 이름 전부 (내 이름 + 다른 내 이름) */
+	myNames(): Set<string> {
+		const s = this.settings;
+		return new Set([s.bubbleMyName, ...s.bubbleMyOtherNames].map((x) => x.trim()).filter((x) => x));
 	}
 
 	/** 상자에 직접 칠할 말풍선 색·배경색: 고른 색만. 나머지는 CSS(테마 탭 모드·테마 CSS)가 채움 */
@@ -1101,6 +1109,8 @@ export default class Chimaera extends Plugin {
 		delete saved.bubbleNotNames; // 1.4.0 개발 중에만 있던 설정 (이름이 아닌 말 → 이름 목록으로 바뀜)
 		delete saved.indexEnabled; // 2.1.0에서 인덱스 '사용' 토글이 없어짐 (늘 켜짐)
 		if (saved.bubbleSpeakerColors && (typeof saved.bubbleSpeakerColors !== "object" || Array.isArray(saved.bubbleSpeakerColors))) delete saved.bubbleSpeakerColors;
+		if (saved.bubbleMyOtherNames !== undefined && !Array.isArray(saved.bubbleMyOtherNames)) delete saved.bubbleMyOtherNames;
+		else if (saved.bubbleMyOtherNames) saved.bubbleMyOtherNames = saved.bubbleMyOtherNames.filter((x: unknown) => typeof x === "string" && x.trim());
 		saved.bubbleLook = cleanLook(saved.bubbleLook);
 		saved.savedLooks = cleanSavedLooks(saved.savedLooks);
 		this.settings = Object.assign({}, DEFAULTS, saved);
@@ -1258,6 +1268,7 @@ export default class Chimaera extends Plugin {
 		// 예시 말풍선 코드블록 (3.0.0). 말풍선 보기를 꺼도 예시는 보임
 		this.registerMarkdownCodeBlockProcessor(EXAMPLE_LANG, exampleProcessor(() => ({
 			myName: this.settings.bubbleMyName,
+			myNames: this.myNames(),
 			mineColor: this.chatColors().mine,
 			otherColor: this.chatColors().other,
 			speakerColors: this.settings.bubbleSpeakerColors,
@@ -1347,6 +1358,7 @@ export default class Chimaera extends Plugin {
 		const c = lookColors(b.look, b.colors);
 		return {
 			myName: s.bubbleMyName,
+			myNames: this.myNames(),
 			mineColor: c.mine,
 			otherColor: c.other,
 			speakerColors: s.bubbleSpeakerColors,
@@ -3257,7 +3269,8 @@ class ChimaeraSettingTab extends PluginSettingTab {
 			const colored = Object.keys(s.bubbleSpeakerColors);
 			// 이름 목록을 체크했으면 그 이름만, 아니면 카톡 노트에 많이 나온 이름
 			const pool = s.chatNames.length ? s.chatNames : [...counts.keys()];
-			const all = [...new Set([...colored, ...(s.bubbleMyName ? [s.bubbleMyName] : []), ...pool])];
+			const me = pl.myNames();
+			const all = [...new Set([...colored, ...me, ...pool])];
 			if (all.length === 0) {
 				list.createDiv({ cls: "chimaera-empty", text: "채팅 노트를 읽는 중이거나, 아직 채팅 노트가 없습니다." });
 				return;
@@ -3269,7 +3282,7 @@ class ChimaeraSettingTab extends PluginSettingTab {
 				.slice(0, 100);
 			if (shown.length === 0) list.createDiv({ cls: "chimaera-empty", text: "찾는 이름이 없습니다." });
 			for (const n of shown) {
-				const mine = n === s.bubbleMyName;
+				const mine = me.has(n);
 				const base = (mine ? s.bubbleMineColor : s.bubbleOtherColor) || themeHex(mine ? "--interactive-accent" : "--background-secondary-alt");
 				const st = new Setting(list).setName(mine ? `${n} (나)` : n).setDesc(s.bubbleSpeakerColors[n] ? "직접 고른 색" : mine ? "내 말풍선 색" : "상대 말풍선 색");
 				st.addColorPicker((c) => c.setValue(s.bubbleSpeakerColors[n] || base).onChange(async (v) => {
@@ -3818,9 +3831,38 @@ class ChimaeraSettingTab extends PluginSettingTab {
 				d.addOption("", "(고르지 않음)");
 				for (const n of names) d.addOption(n, n);
 				if (s.bubbleMyName && !names.includes(s.bubbleMyName)) d.addOption(s.bubbleMyName, s.bubbleMyName);
-				d.setValue(s.bubbleMyName).onChange(async (v) => { s.bubbleMyName = v; await redraw(); });
+				d.setValue(s.bubbleMyName).onChange(async (v) => {
+					s.bubbleMyName = v;
+					s.bubbleMyOtherNames = s.bubbleMyOtherNames.filter((x) => x !== v);
+					await redraw();
+					this.refreshSoon();
+				});
 				if (names.length === 0) pl.chatIndex.load().then(() => { if (pl.chatIndex.speakers.length) this.refresh(); });
 			});
+		new Setting(el)
+			.setName("다른 내 이름")
+			.setDesc("카톡과 밴드처럼 대화마다 내 이름이 다르면 여기에 더합니다. 이 이름의 말도 오른쪽에 놓습니다.")
+			.addDropdown((d) => {
+				const names = pl.chatIndex.speakers.filter((n) => n !== s.bubbleMyName && !s.bubbleMyOtherNames.includes(n));
+				d.addOption("", "(더할 이름 고르기)");
+				for (const n of names) d.addOption(n, n);
+				d.setValue("").onChange(async (v) => {
+					if (!v) return;
+					s.bubbleMyOtherNames = [...s.bubbleMyOtherNames, v];
+					await redraw();
+					this.refreshSoon();
+				});
+			});
+		for (const n of s.bubbleMyOtherNames) {
+			new Setting(el)
+				.setClass("chimaera-sub-row")
+				.setName(n)
+				.addExtraButton((b) => b.setIcon("x").setTooltip("빼기").onClick(async () => {
+					s.bubbleMyOtherNames = s.bubbleMyOtherNames.filter((x) => x !== n);
+					await redraw();
+					this.refreshSoon();
+				}));
+		}
 		new Setting(el)
 			.setName("색·글꼴·글자 크기")
 			.setDesc("테마 탭에서 정합니다.")
