@@ -1357,6 +1357,8 @@ async function plugin() {
 		const after = pl.bubbleOptions("방B/2024.01.01.md");
 		check("미믹 테마 파일은 읽고 나서 그 테마로", first === "g" && after.lookKey === lookKey("mimic-themes/노을.json") && after.lookCls.includes("chimaera-outline"), `${first} ${JSON.stringify(after)}`);
 		pl.settings.bubbleEnabled = false;
+		const { guideText } = await import("../src/guide");
+		check("사용법: 채팅방마다 테마", guideText().includes("**채팅방마다 테마**") && guideText().includes("'테마 탭 따르기'"));
 		check("말풍선 보기를 끄면 스타일 없음", pl.bubbleOptions("방A/2024/2024.01.01.md") === null);
 	}
 
