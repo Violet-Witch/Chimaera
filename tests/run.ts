@@ -279,6 +279,9 @@ async function plugin() {
 			check("밴드: 메시지·이름·날짜", ms.length === 4 && ms[0].sender === "보라" && ms[0].content === "음" && ms[1].content === "사진을 보냈습니다." && ms[3].day === 15, JSON.stringify(ms));
 			check("밴드: 날짜 없는 줄은 앞 메시지에 이어 붙음", ms[2].sender === "유삐" && ms[2].content === "둘째 줄\n이어진 줄", JSON.stringify(ms[2]));
 			check("밴드: 내용 속 콜론은 그대로", ms[3].content === "시간:콜론", JSON.stringify(ms[3]));
+			const shot = "2026년 12월 14일 21:53:보라:메세지 삭제함\r\n2026년 12월 14일 21:59:보라:으아\r\n두줄\r\n메세지\r\n";
+			const sm = parseKakao(shot);
+			check("밴드: 세 줄 메시지 (실제 내보낸 파일 모양)", sm.length === 2 && sm[0].content === "메세지 삭제함" && sm[1].content === "으아\n두줄\n메세지", JSON.stringify(sm));
 			check("밴드가 카톡 안드로이드로 읽히지 않음", detectFormat("2020년 2월 18일 오후 8:15, 홍길동 : 언닝\n") === "mobile-ko");
 		}
 
