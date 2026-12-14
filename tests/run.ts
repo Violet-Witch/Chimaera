@@ -1250,6 +1250,7 @@ async function plugin() {
 		const g = guideText();
 		check("사용법 노트에 기능 소제목과 예시 블록", ["## 백링크", "## 인덱스", "## 카톡 가져오기", "## 말풍선 보기", "## 책갈피", "## 검색", "## 삭제와 업데이트"].every((h) => g.includes(h)) && g.includes("```" + EXAMPLE_LANG + "\n"));
 		check("사용법: 밴드 채팅 파일", g.includes("BAND_Chat_방이름.txt") && g.includes("밴드 채팅을 알아서"));
+		check("사용법: 설정 탭 이름 채팅", g.includes("백링크, 인덱스, 채팅, 말풍선") && !g.includes("카톡 탭") && !g.includes("'카톡' 탭"));
 		freshVault();
 		const pl = await plugin();
 		const p1 = await pl.makeGuide();

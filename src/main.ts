@@ -379,7 +379,7 @@ export default class Chimaera extends Plugin {
 
 	// ── 채팅방 기억 (2.2.0) ─────────────────────────────
 
-	/** 새 채팅방에 쓸 저장 설정: 카톡 탭의 '새 채팅방 기본값' */
+	/** 새 채팅방에 쓸 저장 설정: 채팅 탭의 '새 채팅방 기본값' */
 	defaultRoomConf(): RoomConf {
 		const s = this.settings;
 		return { names: [], unit: s.kakaoUnit, dateFolders: s.kakaoDateFolders, showNames: s.kakaoShowNames, nameMap: s.kakaoNameMap, speakers: s.kakaoSpeakers, follow: [...FOLLOW_KEYS] };
@@ -413,7 +413,7 @@ export default class Chimaera extends Plugin {
 		return best;
 	}
 
-	/** 새 채팅방 폴더 기본값: 카톡 탭 저장 위치. 거기가 이미 다른 채팅방이면 그 옆에 방 이름으로 */
+	/** 새 채팅방 폴더 기본값: 채팅 탭 저장 위치. 거기가 이미 다른 채팅방이면 그 옆에 방 이름으로 */
 	newRoomFolder(name: string | null, rooms: Room[]): string {
 		const used = new Set(rooms.map((r) => r.folder));
 		const base = this.kakaoBase();
@@ -444,7 +444,7 @@ export default class Chimaera extends Plugin {
 
 	/**
 	 * 2.1까지 저장한 카톡 폴더를 채팅방으로 등록 (업데이트 버튼).
-	 * 노트 경로로 채팅방 폴더·저장 단위·날짜 폴더를 짐작하고, 나머지 설정은 지금 카톡 탭 값.
+	 * 노트 경로로 채팅방 폴더·저장 단위·날짜 폴더를 짐작하고, 나머지 설정은 지금 채팅 탭 값.
 	 * 방 이름은 옛 노트에 없어서 비워 둠 → 다음에 가져올 때 그 채팅방을 한 번 고르면 기억함.
 	 * 이미 채팅방 안인 폴더, 볼트 맨 바깥은 건너뜀. 만든 개수를 돌려줌
 	 */
@@ -2130,7 +2130,7 @@ export default class Chimaera extends Plugin {
 
 	/**
 	 * 고르거나 끌어다 놓은 파일 처리 (조금씩 잘라 읽음).
-	 * plan: 가져오기 창에서 고른 채팅방. 없으면 카톡 탭 설정 그대로 (채팅방 기억 안 함)
+	 * plan: 가져오기 창에서 고른 채팅방. 없으면 채팅 탭 설정 그대로 (채팅방 기억 안 함)
 	 */
 	async importKakaoFile(file: File, plan?: ImportPlan) {
 		if (plan ? !this.folderOk(plan.folder) : !this.kakaoNameOk()) return;
@@ -2164,7 +2164,7 @@ export default class Chimaera extends Plugin {
 
 	private async importKakaoLines(fmt: KakaoFormat, open: () => AsyncIterable<string>, label: string, plan?: ImportPlan) {
 		const s = this.settings;
-		// 채팅방을 골랐으면 그 채팅방 설정, 아니면 카톡 탭 설정
+		// 채팅방을 골랐으면 그 채팅방 설정, 아니면 채팅 탭 설정
 		const c = plan ? resolveRoom(plan.conf, this.defaultRoomConf()) : this.defaultRoomConf();
 		const base = plan ? plan.folder : this.kakaoBase();
 		const nameMap = new Map<string, string>();
@@ -2823,7 +2823,7 @@ class KakaoImportModal extends Modal {
 		} else {
 			new Setting(el)
 				.setName("폴더")
-				.setDesc("이 폴더에 저장하고 새 채팅방으로 기억합니다. 없으면 만듭니다. 저장 설정은 카톡 탭의 '새 채팅방 기본값'을 따르고, 나중에 설정 > 카톡 > 채팅방에서 바꿀 수 있습니다.")
+				.setDesc("이 폴더에 저장하고 새 채팅방으로 기억합니다. 없으면 만듭니다. 저장 설정은 채팅 탭의 '새 채팅방 기본값'을 따르고, 나중에 설정 > 채팅 > 채팅방에서 바꿀 수 있습니다.")
 				.addText((t) => t.setPlaceholder("비우면 볼트 맨 바깥").setValue(this.newFolder).onChange((v) => {
 					this.newFolder = v.trim();
 					this.renderLast(lastEl);
@@ -3301,7 +3301,7 @@ class ChimaeraSettingTab extends PluginSettingTab {
 		const tabs: [string, string][] = [
 			["link", "백링크"],
 			["index", "인덱스"],
-			["kakao", "카톡"],
+			["kakao", "채팅"],
 			["bubble", "말풍선·책갈피·검색"],
 			["theme", "테마"],
 			["delete", "삭제·업데이트"],
@@ -3424,9 +3424,9 @@ class ChimaeraSettingTab extends PluginSettingTab {
 		const pl = this.plugin;
 		const s = pl.settings;
 		new Setting(el)
-			.setName("카톡")
+			.setName("채팅")
 			.setHeading()
-			.addButton((b) => b.setButtonText("카톡 가져오기").setCta().onClick(() => {
+			.addButton((b) => b.setButtonText("채팅 가져오기").setCta().onClick(() => {
 				// 설정창이 남아 있으면 저장이 시작됐는지 안 보임
 				pl.closeSettings();
 				pl.pickKakaoFile();
@@ -3623,7 +3623,7 @@ class ChimaeraSettingTab extends PluginSettingTab {
 			boolSetting("showNames", "이름 표시");
 			const mapSetting = new Setting(box)
 				.setName("이름 바꾸기")
-				.setDesc(follows("nameMap") ? "카톡 탭 '새 채팅방 기본값'의 이름 바꾸기를 씁니다." : "한 줄에 하나씩 원래이름=바꿀이름")
+				.setDesc(follows("nameMap") ? "채팅 탭 '새 채팅방 기본값'의 이름 바꾸기를 씁니다." : "한 줄에 하나씩 원래이름=바꿀이름")
 				.addDropdown((d) => d
 					.addOption(FOLLOW, "기본값 따르기")
 					.addOption("own", "따로 정하기")

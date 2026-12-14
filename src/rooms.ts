@@ -18,7 +18,7 @@ export interface RoomConf {
 	showNames: boolean;
 	nameMap: string; // "원래이름=바꿀이름" 줄마다
 	speakers: string; // 저장할 사람 줄마다, 비우면 전원
-	follow: FollowKey[]; // 카톡 탭 '새 채팅방 기본값'을 따르는 항목. 적힌 값 대신 기본값을 씀
+	follow: FollowKey[]; // 채팅 탭 '새 채팅방 기본값'을 따르는 항목. 적힌 값 대신 기본값을 씀
 }
 
 /** 채팅방마다 기본값을 따를 수 있는 항목. 방 이름·저장할 사람은 방마다 달라서 뺌 */
