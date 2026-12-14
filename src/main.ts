@@ -37,7 +37,7 @@ import { findMessage, replyTarget, splitBlockId, titleDate } from "./chat";
 import { settleScroll, watchBlockLinks } from "./follow";
 import { filterInOrder, orderReplies, replyMessages, shortDate } from "./replies";
 import { DayPiece, NoteParts, buildNote, layoutPath, mergePieces, mergeProps, noteKind, relink, splitNote, subDate, unitKey } from "./resplit";
-import { FOLLOW_KEYS, FollowKey, KakaoUnit, ROOM_NOTE, RoomConf, RoomGuess, guessRoom, mergeGuesses, readRoom, resolveRoom, bandRoomName, roomNameOf, roomText, savedDays } from "./rooms";
+import { FOLLOW_KEYS, FollowKey, KakaoUnit, ROOM_NOTE, RoomConf, RoomGuess, guessRoom, mergeGuesses, readRoom, resolveRoom, bandRoomName, roomNameOf, roomText, savedDays, appLabel } from "./rooms";
 import type { ButtonComponent } from "obsidian";
 import { Character, InlineRecord, applyBottom, applyInline, hasOurMarks, removeAll, renameInRecords } from "./links";
 import { P_INDEX, hasOldMarks, isKakaoFile, migrate, readProps, setProps, splitFrontmatter } from "./marks";
@@ -430,12 +430,13 @@ export default class Chimaera extends Plugin {
 	}
 
 	/** 채팅방 노트를 만들거나(이미 있으면 설정만 바꿈) 방 이름을 더함 */
-	private async rememberRoom(plan: ImportPlan) {
+	private async rememberRoom(plan: ImportPlan, fmt: KakaoFormat) {
 		const names = plan.addName && !plan.conf.names.includes(plan.addName) ? [...plan.conf.names, plan.addName] : plan.conf.names;
-		const conf = { ...plan.conf, names };
+		const app = fmt === "band" ? "band" : "kakao";
+		const conf: RoomConf = { ...plan.conf, names, app };
 		const file = plan.room ?? this.app.vault.getAbstractFileByPath(joinPath(plan.folder, `${ROOM_NOTE}.md`));
 		if (file instanceof TFile) {
-			if (names !== plan.conf.names || !plan.room) await this.saveRoom(file, conf);
+			if (names !== plan.conf.names || plan.conf.app !== app || !plan.room) await this.saveRoom(file, conf);
 			return;
 		}
 		await this.ensureFolder(plan.folder);
@@ -2142,7 +2143,7 @@ export default class Chimaera extends Plugin {
 				return;
 			}
 			if (file.size > BIG_FILE && !(await confirmBig(this.app, file))) return;
-			if (plan) await this.rememberRoom(plan);
+			if (plan) await this.rememberRoom(plan, fmt);
 			await this.importKakaoLines(fmt, () => fileLines(file), file.name, plan);
 		} catch (e) {
 			console.error("[키메라] 카톡 가져오기 실패", e);
@@ -3574,7 +3575,7 @@ class ChimaeraSettingTab extends PluginSettingTab {
 			const open = this.expandedRooms.has(r.file.path);
 			const last = pl.lastSavedDay(r.folder);
 			new Setting(el)
-				.setName(r.folder || "볼트 맨 바깥")
+				.setName(`${r.folder || "볼트 맨 바깥"} · ${appLabel(conf)}`)
 				.setDesc(`방 이름: ${conf.names.join(", ") || "없음"} · ${UNIT_LABEL[r.eff.unit]}${conf.follow.includes("unit") ? " (기본값)" : ""} · 마지막으로 저장한 날: ${last ?? "없음"}`)
 				.addExtraButton((b) => b.setIcon(open ? "chevron-up" : "chevron-down").setTooltip(open ? "접기" : "설정 펼치기").onClick(() => {
 					if (open) this.expandedRooms.delete(r.file.path);

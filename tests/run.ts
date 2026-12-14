@@ -14,7 +14,7 @@ import { migrate, readProps, setProps, splitFrontmatter } from "../src/marks";
 import { GAP, NBSP, countNames, findMessage, messageBlockId, messageBlockLine, parseChat, replyTarget, titleDate, unescapeMd, visible } from "../src/chat";
 import { currentMessageLine, endsWithBlockId, insertReplyLine } from "../src/main";
 import { buildUnits, pushHistory, tokenRegex, tokens } from "../src/search";
-import { FOLLOW_KEYS, bandRoomName, guessRoom, readRoom, resolveRoom, roomNameOf, roomText } from "../src/rooms";
+import { FOLLOW_KEYS, appLabel, bandRoomName, guessRoom, readRoom, resolveRoom, roomNameOf, roomText } from "../src/rooms";
 import { buildNote, layoutPath, relink, splitNote, subDate } from "../src/resplit";
 import { addBookmarkLine, bookmarkKey, cleanBookmarkName, defaultBookmarkName, sortBookmarks } from "../src/bookmarks";
 import { EXAMPLE_LANG, parseExample } from "../src/example";
@@ -297,6 +297,15 @@ async function plugin() {
 		check("새 채팅방: 채팅방 노트 생김 + 설명 본문", exists(room("카톡/슈쥬")) && bd(room("카톡/슈쥬")).includes("키메라 플러그인이 이 폴더의 채팅방을 기억"), exists(room("카톡/슈쥬")) ? rd(room("카톡/슈쥬")) : "없음");
 		let rooms = await pl.rooms();
 		check("채팅방 찾기: 방 이름·설정 기억", rooms.length === 1 && rooms[0].folder === "카톡/슈쥬" && JSON.stringify(rooms[0].conf.names) === '["슈쥬언니"]' && rooms[0].conf.nameMap === "홍길동=보라", JSON.stringify(rooms));
+		check("새 채팅방: 카톡 파일이면 카톡으로 기억", rooms[0].conf.app === "kakao" && appLabel(rooms[0].conf) === "카톡");
+		check("종류 없는 예전 채팅방은 카톡", appLabel({ ...rooms[0].conf, app: undefined }) === "카톡");
+		{
+			const bandPlan = { folder: "밴드방", conf: { ...pl.defaultRoomConf(), follow: [] }, room: null, addName: "슈쥬", fromLast: null };
+			await pl.importKakaoFile(new File(["2024년 1월 2일 10:00:보라:안녕\n"], "BAND_Chat_슈쥬.txt"), bandPlan);
+			const br = (await pl.rooms()).find((r) => r.folder === "밴드방");
+			check("새 채팅방: 밴드 파일이면 밴드로 기억", br?.conf.app === "band" && appLabel(br.conf) === "밴드", JSON.stringify(br?.conf));
+			fs.rmSync(path.join(V, "밴드방"), { recursive: true, force: true });
+		}
 		check("채팅방 설정으로 저장 (이름 바꾸기)", bd("카톡/슈쥬/2023/2023.12/2023.12.31.md").startsWith("보라: 언닝"), bd("카톡/슈쥬/2023/2023.12/2023.12.31.md"));
 		check("카톡 탭 설정은 안 바뀜", s.kakaoNameMap === "");
 		const last = pl.lastSavedDay("카톡/슈쥬");

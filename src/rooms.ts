@@ -19,7 +19,12 @@ export interface RoomConf {
 	nameMap: string; // "원래이름=바꿀이름" 줄마다
 	speakers: string; // 저장할 사람 줄마다, 비우면 전원
 	follow: FollowKey[]; // 채팅 탭 '새 채팅방 기본값'을 따르는 항목. 적힌 값 대신 기본값을 씀
+	app?: ChatApp; // 가져온 대화 파일 종류 (3.4.0). 없으면 그 전에 만든 채팅방이라 카톡
 }
+
+export type ChatApp = "kakao" | "band";
+/** 채팅방 목록에 붙이는 이름 */
+export const appLabel = (conf: RoomConf) => (conf.app === "band" ? "밴드" : "카톡");
 
 /** 채팅방마다 기본값을 따를 수 있는 항목. 방 이름·저장할 사람은 방마다 달라서 뺌 */
 export const FOLLOW_KEYS = ["unit", "dateFolders", "showNames", "nameMap"] as const;
@@ -63,6 +68,7 @@ export function readRoom(text: string, fallback: RoomConf): RoomConf | null {
 		speakers: str(o.speakers, fallback.speakers),
 		// 3.0까지 만든 채팅방은 follow가 없음 → 따로 정한 값 그대로 (예전과 같게)
 		follow: Array.isArray(o.follow) ? [...new Set(o.follow.filter(isFollowKey))] : [],
+		...(o.app === "kakao" || o.app === "band" ? { app: o.app } : {}),
 	};
 }
 
