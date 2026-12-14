@@ -294,7 +294,7 @@ async function plugin() {
 		const room = (folder: string) => `${folder}/키메라 채팅방.md`;
 		const plan0 = { folder: "카톡/슈쥬", conf: { ...pl.defaultRoomConf(), nameMap: "홍길동=보라", follow: [] }, room: null, addName: "슈쥬언니", fromLast: null };
 		await pl.importKakaoFile(new File([k1], "1.txt"), plan0);
-		check("새 채팅방: 채팅방 노트 생김 + 설명 본문", exists(room("카톡/슈쥬")) && bd(room("카톡/슈쥬")).includes("키메라 플러그인이 이 폴더의 카톡 채팅방을 기억"), exists(room("카톡/슈쥬")) ? rd(room("카톡/슈쥬")) : "없음");
+		check("새 채팅방: 채팅방 노트 생김 + 설명 본문", exists(room("카톡/슈쥬")) && bd(room("카톡/슈쥬")).includes("키메라 플러그인이 이 폴더의 채팅방을 기억"), exists(room("카톡/슈쥬")) ? rd(room("카톡/슈쥬")) : "없음");
 		let rooms = await pl.rooms();
 		check("채팅방 찾기: 방 이름·설정 기억", rooms.length === 1 && rooms[0].folder === "카톡/슈쥬" && JSON.stringify(rooms[0].conf.names) === '["슈쥬언니"]' && rooms[0].conf.nameMap === "홍길동=보라", JSON.stringify(rooms));
 		check("채팅방 설정으로 저장 (이름 바꾸기)", bd("카톡/슈쥬/2023/2023.12/2023.12.31.md").startsWith("보라: 언닝"), bd("카톡/슈쥬/2023/2023.12/2023.12.31.md"));

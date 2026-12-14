@@ -237,7 +237,7 @@ export class ChimaeraSearchView extends ItemView {
 		if (!hits.length) {
 			this.hits = [];
 			this.listEl.empty();
-			this.countEl.setText("카톡 대화가 있는 날이 없습니다.");
+			this.countEl.setText("채팅 대화가 있는 날이 없습니다.");
 			return;
 		}
 		this.rooms = await this.plugin.roomLabels(hits.map((h) => h.path));

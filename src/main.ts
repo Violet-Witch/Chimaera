@@ -191,7 +191,7 @@ const say = (msg: string, ms = 6000) => new Notice(msg, ms);
 const warn = (msg: string) => new Notice(msg, 9000);
 
 const UNKNOWN_FORMAT =
-	"키메라가 읽을 수 있는 언어가 아닙니다. (카톡 파일이 맞는데도 이 알림이 뜬다면 파일 앞 열 줄을 개발자에게 보내 주십시오)";
+	"키메라가 읽을 수 있는 언어가 아닙니다. (카톡·밴드 파일이 맞는데도 이 알림이 뜬다면 파일 앞 열 줄을 개발자에게 보내 주십시오)";
 const nameWarning = (bad: string[]) =>
 	`키메라가 그 이름으로는 둥지를 지을 수 없습니다. (폴더 이름에 쓸 수 없는 문자: ${bad.join(" ")})`;
 const BIG_FILE = 50 * 1024 * 1024;
@@ -249,7 +249,7 @@ function confirmResplit(app: App, rooms: { name: string; unit: string; notes: nu
 	return new Promise((resolve) => {
 		const m = new Modal(app);
 		let answered = false;
-		m.titleEl.setText("키메라가 카톡을 다시 소화합니다");
+		m.titleEl.setText("키메라가 채팅을 다시 소화합니다");
 		m.contentEl.createEl("p", { text: "저장 단위나 년·월 폴더가 바뀐 채팅방이 있습니다. 저장된 노트를 바뀐 모양으로 다시 나누겠습니까?" });
 		const ul = m.contentEl.createEl("ul");
 		for (const r of rooms) ul.createEl("li", { text: `${r.name}: ${r.unit}로 (노트 ${r.notes}개를 다시 나눔)` });
@@ -322,8 +322,8 @@ function confirmDelete(app: App, n: number): Promise<boolean> {
 	return new Promise((resolve) => {
 		const m = new Modal(app);
 		let answered = false;
-		m.titleEl.setText("키메라가 카톡을 토해 냅니다");
-		m.contentEl.createEl("p", { text: `키메라가 만든 카톡 파일 ${n}개를 휴지통으로 보냅니다. 링크를 걸어 둔 파일도 같이 지워집니다.` });
+		m.titleEl.setText("키메라가 채팅을 토해 냅니다");
+		m.contentEl.createEl("p", { text: `키메라가 만든 채팅 노트 ${n}개를 휴지통으로 보냅니다. 링크를 걸어 둔 파일도 같이 지워집니다.` });
 		new Setting(m.contentEl)
 			.addButton((b) => b.setButtonText("그만두기").onClick(() => { answered = true; m.close(); resolve(false); }))
 			.addButton((b) => b.setButtonText("지우기").setWarning().onClick(() => { answered = true; m.close(); resolve(true); }));
@@ -698,7 +698,7 @@ export default class Chimaera extends Plugin {
 	/** 채팅방 잊기: 채팅방 노트만 휴지통으로 (카톡 노트는 그대로) */
 	async forgetRoom(file: TFile) {
 		await this.app.fileManager.trashFile(file);
-		say("키메라가 이 채팅방을 잊었습니다. (저장된 카톡 노트는 그대로)");
+		say("키메라가 이 채팅방을 잊었습니다. (저장된 채팅 노트는 그대로)");
 	}
 
 	/** 모든 채팅방을 기본값 따르기로. 바꾼 채팅방 수 */
@@ -1145,7 +1145,7 @@ export default class Chimaera extends Plugin {
 			const path = info.file.path;
 			menu.addItem((i) => i.setTitle("답장 넣기").setIcon("reply").onClick(() => void this.insertReply(editor, path)));
 		}));
-		this.addCommand({ id: "resplit-rooms", name: "저장 단위에 맞게 카톡 노트 다시 나누기", callback: async () => {
+		this.addCommand({ id: "resplit-rooms", name: "저장 단위에 맞게 채팅 노트 다시 나누기", callback: async () => {
 			if (!(await this.offerResplit())) say("키메라가 다시 나눌 채팅방을 찾지 못했습니다. (모든 채팅방 노트가 저장 단위에 맞음)");
 		} });
 
@@ -1406,7 +1406,7 @@ export default class Chimaera extends Plugin {
 	/** 그 메시지 블록 링크([[노트#^ID]])를 클립보드에. 링크 모양은 옵시디언 설정(위키링크·경로) 그대로 */
 	async copyBookmark(id: string | null, sourcePath: string) {
 		if (!id) {
-			warn("키메라가 이 말풍선을 물 수 없습니다. (예전 카톡 노트: 설정 > 삭제·업데이트 탭의 '업데이트'를 먼저 눌러 주십시오)");
+			warn("키메라가 이 말풍선을 물 수 없습니다. (예전 채팅 노트: 설정 > 삭제·업데이트 탭의 '업데이트'를 먼저 눌러 주십시오)");
 			return;
 		}
 		const f = this.app.vault.getAbstractFileByPath(sourcePath);
@@ -1430,7 +1430,7 @@ export default class Chimaera extends Plugin {
 	/** 책갈피에 넣기 창 (2.3.0) */
 	openBookmarkModal(id: string | null, sourcePath: string, text: string) {
 		if (!id) {
-			warn("키메라가 이 말풍선을 물 수 없습니다. (예전 카톡 노트: 설정 > 삭제·업데이트 탭의 '업데이트'를 먼저 눌러 주십시오)");
+			warn("키메라가 이 말풍선을 물 수 없습니다. (예전 채팅 노트: 설정 > 삭제·업데이트 탭의 '업데이트'를 먼저 눌러 주십시오)");
 			return;
 		}
 		new BookmarkModal(this.app, this, id, sourcePath, text).open();
@@ -2043,18 +2043,18 @@ export default class Chimaera extends Plugin {
 		// 키메라가 만든 폴더(년·월, 채팅방)가 비면 같이 치움. 다른 파일이 남은 폴더는 그대로
 		const dirs = await this.dropKakaoFolders(paths);
 		await this.refreshIndexes(paths);
-		say(`키메라가 카톡 ${files.length}개를 토해 냈습니다. (휴지통으로 이동${dirs ? `, 빈 폴더 ${dirs}개도` : ""})`);
+		say(`키메라가 채팅 노트 ${files.length}개를 토해 냈습니다. (휴지통으로 이동${dirs ? `, 빈 폴더 ${dirs}개도` : ""})`);
 	}
 
 	async pickDeleteKakao() {
 		const s = this.settings;
 		if (s.kakaoDelFolders.length + s.kakaoDelDeep.length === 0) {
-			warn("키메라가 치울 폴더를 모릅니다. (지울 카톡 폴더 미지정)");
+			warn("키메라가 치울 폴더를 모릅니다. (지울 채팅 폴더 미지정)");
 			return;
 		}
 		const files = await this.kakaoFilesIn(s.kakaoDelFolders, s.kakaoDelDeep, s.kakaoDelOff);
 		if (files.length === 0) {
-			say("키메라가 치울 카톡이 없습니다. (키메라가 만든 카톡 파일 없음)");
+			say("키메라가 치울 채팅이 없습니다. (키메라가 만든 채팅 노트 없음)");
 			return;
 		}
 		if (await confirmDelete(this.app, files.length)) await this.deleteKakao(files);
@@ -2101,11 +2101,11 @@ export default class Chimaera extends Plugin {
 		const rooms = await this.roomsFromOldNotes(guesses);
 		const parts = [
 			moved ? `옛 표시를 속성으로 옮긴 파일 ${moved}개` : "",
-			split ? `메시지 단위로 나눈 카톡 ${split}개` : "",
+			split ? `메시지 단위로 나눈 채팅 노트 ${split}개` : "",
 			rooms ? `채팅방으로 기억한 폴더 ${rooms}개` : "",
 		].filter((x) => x);
 		if (!parts.length) say("키메라에게 빠질 털이 없습니다. (옮길 옛 표시 없음)");
-		else if (rooms) say(`키메라가 털갈이를 마쳤습니다. (${parts.join(", ")})\n채팅방의 방 이름은 다음에 카톡을 가져올 때 그 채팅방을 한 번 고르면 기억합니다.`, 12000);
+		else if (rooms) say(`키메라가 털갈이를 마쳤습니다. (${parts.join(", ")})\n채팅방의 방 이름은 다음에 채팅을 가져올 때 그 채팅방을 한 번 고르면 기억합니다.`, 12000);
 		else say(`키메라가 털갈이를 마쳤습니다. (${parts.join(", ")})`);
 	}
 
@@ -2146,7 +2146,7 @@ export default class Chimaera extends Plugin {
 			await this.importKakaoLines(fmt, () => fileLines(file), file.name, plan);
 		} catch (e) {
 			console.error("[키메라] 카톡 가져오기 실패", e);
-			warn("키메라가 카톡 파일을 탈취당했습니다. (카톡 가져오기 실패)");
+			warn("키메라가 채팅 파일을 탈취당했습니다. (채팅 가져오기 실패)");
 		}
 	}
 
@@ -2353,7 +2353,7 @@ export default class Chimaera extends Plugin {
 			await this.chatIndex.load();
 			this.rerenderPreviews();
 			if (wasEmpty && this.chatIndex.candidates.some(([n]) => !s.chatNames.includes(n)))
-				say("키메라가 이 대화의 이름을 외웠습니다. 예전 카톡 노트의 이름은 설정 > 말풍선·책갈피·검색 탭의 '이름'에서 골라 주십시오.", 12000);
+				say("키메라가 이 대화의 이름을 외웠습니다. 예전 채팅 노트의 이름은 설정 > 말풍선·책갈피·검색 탭의 '이름'에서 골라 주십시오.", 12000);
 		}
 
 		if (inRange === 0 && !cancelled) {
@@ -3141,7 +3141,7 @@ class ChimaeraSettingTab extends PluginSettingTab {
 			const pool = s.chatNames.length ? s.chatNames : [...counts.keys()];
 			const all = [...new Set([...colored, ...(s.bubbleMyName ? [s.bubbleMyName] : []), ...pool])];
 			if (all.length === 0) {
-				list.createDiv({ cls: "chimaera-empty", text: "카톡 노트를 읽는 중이거나, 아직 카톡 노트가 없습니다." });
+				list.createDiv({ cls: "chimaera-empty", text: "채팅 노트를 읽는 중이거나, 아직 채팅 노트가 없습니다." });
 				return;
 			}
 			const q = this.colorQuery.toLowerCase();
@@ -3208,7 +3208,7 @@ class ChimaeraSettingTab extends PluginSettingTab {
 			const counts = new Map(pl.chatIndex.candidates);
 			const all = [...new Set([...s.chatNames, ...counts.keys()])];
 			if (all.length === 0) {
-				list.createDiv({ cls: "chimaera-empty", text: "카톡 노트를 읽는 중이거나, 아직 카톡 노트가 없습니다." });
+				list.createDiv({ cls: "chimaera-empty", text: "채팅 노트를 읽는 중이거나, 아직 채팅 노트가 없습니다." });
 				return;
 			}
 			const q = this.nameQuery.toLowerCase();
@@ -3439,7 +3439,7 @@ class ChimaeraSettingTab extends PluginSettingTab {
 		// ── 채팅방 (2.2.0)
 		new Setting(el)
 			.setName("채팅방")
-			.setDesc("채팅방마다 그 폴더에 '키메라 채팅방' 노트를 두고 방 이름과 저장 설정을 적어 둡니다. 이 노트를 지우면 채팅방을 잊습니다(카톡 노트는 그대로).")
+			.setDesc("채팅방마다 그 폴더에 '키메라 채팅방' 노트를 두고 방 이름과 저장 설정을 적어 둡니다. 이 노트를 지우면 채팅방을 잊습니다(채팅 노트는 그대로).")
 			.setHeading();
 		new Setting(el)
 			.setName("파일 탐색기에서 채팅방 노트 숨기기")
@@ -3528,7 +3528,7 @@ class ChimaeraSettingTab extends PluginSettingTab {
 			.addTextArea((t) => t.setValue(s.kakaoNameMap).onChange(async (v) => { s.kakaoNameMap = v; await save(); }));
 		new Setting(el)
 			.setName("저장할 사람")
-			.setDesc("이 사람의 말만 저장하려면 카톡에 찍힌 이름 그대로 한 줄에 하나씩 적습니다. 비우면 모두 저장합니다.")
+			.setDesc("이 사람의 말만 저장하려면 대화 파일에 찍힌 이름 그대로 한 줄에 하나씩 적습니다. 비우면 모두 저장합니다.")
 			.addTextArea((t) => t.setValue(s.kakaoSpeakers).onChange(async (v) => { s.kakaoSpeakers = v; await save(); }));
 		new Setting(el)
 			.setName("가져올 때마다")
@@ -3560,7 +3560,7 @@ class ChimaeraSettingTab extends PluginSettingTab {
 		const pl = this.plugin;
 		el.empty();
 		if (!rooms.length) {
-			el.createEl("p", { cls: "setting-item-description", text: "아직 기억하는 채팅방이 없습니다. 카톡을 가져올 때 새 채팅방으로 저장하면 여기에 나옵니다." });
+			el.createEl("p", { cls: "setting-item-description", text: "아직 기억하는 채팅방이 없습니다. 채팅을 가져올 때 새 채팅방으로 저장하면 여기에 나옵니다." });
 			return;
 		}
 		for (const r of rooms) {
@@ -3642,7 +3642,7 @@ class ChimaeraSettingTab extends PluginSettingTab {
 				.addTextArea((t) => t.setValue(conf.speakers).onChange((v) => { conf.speakers = v; save(); }));
 			new Setting(box)
 				.setName("이 채팅방 잊기")
-				.setDesc("이 폴더의 '키메라 채팅방' 노트만 휴지통으로 보냅니다. 저장된 카톡 노트는 그대로입니다.")
+				.setDesc("이 폴더의 '키메라 채팅방' 노트만 휴지통으로 보냅니다. 저장된 채팅 노트는 그대로입니다.")
 				.addButton((b) => b.setButtonText("잊기").setWarning().onClick(async () => {
 					window.clearTimeout(timer);
 					await pl.forgetRoom(r.file);
@@ -3659,11 +3659,11 @@ class ChimaeraSettingTab extends PluginSettingTab {
 		new Setting(el).setName("말풍선 보기").setHeading();
 		new Setting(el)
 			.setName("사용")
-			.setDesc("읽기 모드에서 키메라가 저장한 카톡 노트를 채팅창처럼 보여 줍니다. 파일 내용은 바꾸지 않습니다. 편집 모드와 키메라가 쓰지 않은 글은 그대로입니다.")
+			.setDesc("읽기 모드에서 키메라가 저장한 채팅 노트를 채팅창처럼 보여 줍니다. 파일 내용은 바꾸지 않습니다. 편집 모드와 키메라가 쓰지 않은 글은 그대로입니다.")
 			.addToggle((t) => t.setValue(s.bubbleEnabled).onChange(async (v) => { s.bubbleEnabled = v; pl.applyLook(); await redraw(); }));
 		new Setting(el)
 			.setName("말풍선을 보여 줄 폴더")
-			.setDesc("체크한 폴더의 카톡 노트만 말풍선으로 보여 줍니다. 아무 폴더도 고르지 않으면 키메라 카톡 노트 전부에 보여 줍니다.");
+			.setDesc("체크한 폴더의 채팅 노트만 말풍선으로 보여 줍니다. 아무 폴더도 고르지 않으면 키메라 채팅 노트 전부에 보여 줍니다.");
 		this.tree(el, "bubble", this.expandedBubble, {
 			selected: s.bubbleFolders,
 			deep: s.bubbleDeep,
@@ -3672,7 +3672,7 @@ class ChimaeraSettingTab extends PluginSettingTab {
 		});
 		new Setting(el)
 			.setName("이름")
-			.setDesc("체크한 말만 말풍선·검색에서 화자로 봅니다. 카톡을 가져오면 그 대화의 이름이 자동으로 체크됩니다. 아무것도 체크하지 않으면 키메라가 알아서 판단합니다. 목록은 카톡 노트에서 줄 맨 앞에 '…: '로 나온 말입니다(많이 나온 순).");
+			.setDesc("체크한 말만 말풍선·검색에서 화자로 봅니다. 채팅을 가져오면 그 대화의 이름이 자동으로 체크됩니다. 아무것도 체크하지 않으면 키메라가 알아서 판단합니다. 목록은 채팅 노트에서 줄 맨 앞에 '…: '로 나온 말입니다(많이 나온 순).");
 		this.nameChecklist(el);
 		new Setting(el)
 			.setName("내 이름")
@@ -3690,8 +3690,8 @@ class ChimaeraSettingTab extends PluginSettingTab {
 			.setDesc("테마 탭에서 정합니다.")
 			.addButton((bt) => bt.setButtonText("테마 탭으로").onClick(async () => { s.settingsTab = "theme"; await save(); this.display(); }));
 		new Setting(el)
-			.setName("카톡 노트는 읽기 모드로 열기")
-			.setDesc("말풍선을 보여 줄 카톡 노트를 열면 바로 읽기 모드로 엽니다. 고치려면 Ctrl/Cmd + E로 편집 모드로 바꾸면 됩니다.")
+			.setName("채팅 노트는 읽기 모드로 열기")
+			.setDesc("말풍선을 보여 줄 채팅 노트를 열면 바로 읽기 모드로 엽니다. 고치려면 Ctrl/Cmd + E로 편집 모드로 바꾸면 됩니다.")
 			.addToggle((t) => t.setValue(s.bubbleOpenReading).onChange(async (v) => { s.bubbleOpenReading = v; await save(); }));
 
 		new Setting(el).setName("책갈피").setHeading();
@@ -3935,8 +3935,8 @@ class ChimaeraSettingTab extends PluginSettingTab {
 			.setDesc("'인덱스를 만들 폴더'에서 키메라가 만든 인덱스만 휴지통으로 보냅니다.")
 			.addButton((b) => b.setButtonText("지우기").setWarning().onClick(() => pl.removeIndex()));
 		new Setting(el)
-			.setName("키메라가 만든 카톡 지우기")
-			.setDesc("고른 폴더에서 키메라가 저장한 카톡 파일을 모두 휴지통으로 보냅니다. 링크를 걸어 둔 파일도 지워집니다. 손으로 만든 글은 건드리지 않습니다.")
+			.setName("키메라가 만든 채팅 지우기")
+			.setDesc("고른 폴더에서 키메라가 저장한 채팅 노트를 모두 휴지통으로 보냅니다. 링크를 걸어 둔 파일도 지워집니다. 손으로 만든 글은 건드리지 않습니다.")
 			.addButton((b) => b.setButtonText("지우기").setWarning().onClick(() => pl.pickDeleteKakao()));
 		this.tree(el, "kakaoDel", this.expandedKakaoDel, {
 			selected: s.kakaoDelFolders,
