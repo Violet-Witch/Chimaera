@@ -37,7 +37,7 @@ import { findMessage, replyTarget, splitBlockId, titleDate } from "./chat";
 import { settleScroll, watchBlockLinks } from "./follow";
 import { filterInOrder, orderReplies, replyMessages, shortDate } from "./replies";
 import { DayPiece, NoteParts, buildNote, layoutPath, mergePieces, mergeProps, noteKind, relink, splitNote, subDate, unitKey } from "./resplit";
-import { FOLLOW_KEYS, FollowKey, KakaoUnit, ROOM_NOTE, RoomConf, RoomGuess, guessRoom, mergeGuesses, readRoom, resolveRoom, roomNameOf, roomText, savedDays } from "./rooms";
+import { FOLLOW_KEYS, FollowKey, KakaoUnit, ROOM_NOTE, RoomConf, RoomGuess, guessRoom, mergeGuesses, readRoom, resolveRoom, bandRoomName, roomNameOf, roomText, savedDays } from "./rooms";
 import type { ButtonComponent } from "obsidian";
 import { Character, InlineRecord, applyBottom, applyInline, hasOurMarks, removeAll, renameInRecords } from "./links";
 import { P_INDEX, hasOldMarks, isKakaoFile, migrate, readProps, setProps, splitFrontmatter } from "./marks";
@@ -2403,7 +2403,7 @@ class ChimaeraModal extends Modal {
 		if (s.kakaoEnabled) {
 			new Setting(contentEl)
 				.setName("카톡")
-				.setDesc("카톡에서 내보낸 txt 파일을 채팅방 폴더에 저장합니다.")
+				.setDesc("카톡이나 밴드에서 내보낸 txt 파일을 채팅방 폴더에 저장합니다.")
 				.addButton((b) => b.setButtonText("가져오기").setCta().onClick(run(() => pl.pickKakaoFile())));
 		}
 		new Setting(contentEl)
@@ -2740,7 +2740,7 @@ class KakaoImportModal extends Modal {
 			this.go?.setDisabled(false);
 		};
 
-		const drop = contentEl.createDiv({ cls: "chimaera-drop", text: "카톡에서 내보낸 txt 파일을 여기로 끌어다 놓으십시오." });
+		const drop = contentEl.createDiv({ cls: "chimaera-drop", text: "카톡이나 밴드에서 내보낸 txt 파일을 여기로 끌어다 놓으십시오." });
 		const stop = (e: DragEvent) => {
 			e.preventDefault();
 			e.stopPropagation();
@@ -2771,10 +2771,10 @@ class KakaoImportModal extends Modal {
 		});
 	}
 
-	/** 파일 첫 줄에서 방 이름을 읽고, 기억한 채팅방 중 그 이름이 있는 방을 고름 */
+	/** 파일 첫 줄(밴드는 파일 이름)에서 방 이름을 읽고, 기억한 채팅방 중 그 이름이 있는 방을 고름 */
 	private async inspect(file: File) {
 		const pl = this.plugin;
-		this.roomName = roomNameOf(await file.slice(0, 4096).text());
+		this.roomName = roomNameOf(await file.slice(0, 4096).text()) ?? bandRoomName(file.name);
 		this.rooms = await pl.rooms();
 		const name = this.roomName;
 		const match = name ? this.rooms.find((r) => r.conf.names.includes(name)) : undefined;
@@ -3585,7 +3585,7 @@ class ChimaeraSettingTab extends PluginSettingTab {
 			const box = el.createDiv({ cls: "chimaera-room-box" });
 			new Setting(box)
 				.setName("방 이름")
-				.setDesc("카톡 파일 첫 줄 '○○ 님과 카카오톡 대화'의 ○○입니다. 한 줄에 하나씩. 여기 적힌 이름의 파일을 가져오면 이 채팅방을 자동으로 고릅니다.")
+				.setDesc("카톡 파일 첫 줄 '○○ 님과 카카오톡 대화'의 ○○, 밴드는 파일 이름 'BAND_Chat_○○.txt'의 ○○입니다. 한 줄에 하나씩. 여기 적힌 이름의 파일을 가져오면 이 채팅방을 자동으로 고릅니다.")
 				.addTextArea((t) => t.setValue(conf.names.join("\n")).onChange((v) => { conf.names = lines(v); save(); }));
 			const def = pl.defaultRoomConf();
 			const follows = (k: FollowKey) => conf.follow.includes(k);

@@ -8,13 +8,13 @@ import { App, log } from "obsidian";
 import Chimaera from "../src/main";
 import { checkFolder, folderIn, keepFolders, outside, setDeep, uncheckFolder } from "../src/folders";
 import { applyInline, removeAll, renameInRecords } from "../src/links";
-import { KakaoMessage, buildDayFile, buildPeriodFile, escapeMarkdown, groupByDay, mergeDayFile, mergePeriodFile, toBlocks } from "../src/kakao";
+import { KakaoMessage, buildDayFile, detectFormat, parseKakao, buildPeriodFile, escapeMarkdown, groupByDay, mergeDayFile, mergePeriodFile, toBlocks } from "../src/kakao";
 import { applyBottom } from "../src/links";
 import { migrate, readProps, setProps, splitFrontmatter } from "../src/marks";
 import { GAP, NBSP, countNames, findMessage, messageBlockId, messageBlockLine, parseChat, replyTarget, titleDate, unescapeMd, visible } from "../src/chat";
 import { currentMessageLine, endsWithBlockId, insertReplyLine } from "../src/main";
 import { buildUnits, pushHistory, tokenRegex, tokens } from "../src/search";
-import { FOLLOW_KEYS, guessRoom, readRoom, resolveRoom, roomNameOf, roomText } from "../src/rooms";
+import { FOLLOW_KEYS, bandRoomName, guessRoom, readRoom, resolveRoom, roomNameOf, roomText } from "../src/rooms";
 import { buildNote, layoutPath, relink, splitNote, subDate } from "../src/resplit";
 import { addBookmarkLine, bookmarkKey, cleanBookmarkName, defaultBookmarkName, sortBookmarks } from "../src/bookmarks";
 import { EXAMPLE_LANG, parseExample } from "../src/example";
@@ -186,6 +186,7 @@ async function plugin() {
 		"안드로이드 영어": "KakaoTalk Chats x\nDate Saved : 13 October 2026 at 4:47 pm\n\n\n14 April 2024 at 4:30 pm\n14 April 2024 at 4:30 pm, 홍길동 invited 슈쥬언니.\n14 April 2024 at 4:30 pm, 홍길동 : 짠\n",
 		"PC 영어": "x with KakaoTalk Chats\nDate Saved : 2026-10-13 16:58:03\n\n--------------- 14 April 2024 ---------------\n홍길동 invited 슈쥬언니.\n[홍길동] [16:30] 짠\n",
 		"PC 한국어": "x 님과 카카오톡 대화\n저장한 날짜 : 2026-10-13 13:32:43\n\n--------------- 2024년 4월 14일 일요일 ---------------\n홍길동님이 슈쥬언니님을 초대했습니다.\n[홍길동] [오후 4:30] 짠\n",
+		"밴드": "\uFEFF2024년 4월 14일 16:30:홍길동:짠\r\n",
 		"아이폰 한국어": "x 님과 카카오톡 대화\n저장한 날짜 : 2026. 10. 13. 오후 4:47\n\n2024년 4월 14일 일요일\n2024. 4. 14. 오후 4:30: 홍길동님이 슈쥬언니님을 초대했습니다.\n2024. 4. 14. 오후 4:30, 홍길동 : 짠\n",
 	};
 	s.kakaoUnit = "day";
@@ -270,6 +271,16 @@ async function plugin() {
 		check("방 이름 읽기: 한국어", roomNameOf(k1) === "슈쥬언니", String(roomNameOf(k1)));
 		check("방 이름 읽기: 영어 두 양식", roomNameOf(formats["안드로이드 영어"]) === "x" && roomNameOf(formats["PC 영어"]) === "x");
 		check("방 이름 못 읽으면 null", roomNameOf("아무 글\n") === null);
+		check("밴드 방 이름은 파일 이름에서", bandRoomName("BAND_Chat_슈쥬.txt") === "슈쥬" && bandRoomName("BAND_Chat_슈쥬 (1).txt") === "슈쥬" && bandRoomName("1.txt") === null);
+		{
+			const band = "\uFEFF2026년 12월 14일 21:51:보라:음\r\n2026년 12월 14일 21:51:보라:사진을 보냈습니다.\r\n2026년 12월 14일 21:52:유삐:둘째 줄\r\n이어진 줄\r\n2026년 12월 15일 9:03:보라:시간:콜론\r\n";
+			check("밴드 양식 알아봄", detectFormat(band) === "band");
+			const ms = parseKakao(band);
+			check("밴드: 메시지·이름·날짜", ms.length === 4 && ms[0].sender === "보라" && ms[0].content === "음" && ms[1].content === "사진을 보냈습니다." && ms[3].day === 15, JSON.stringify(ms));
+			check("밴드: 날짜 없는 줄은 앞 메시지에 이어 붙음", ms[2].sender === "유삐" && ms[2].content === "둘째 줄\n이어진 줄", JSON.stringify(ms[2]));
+			check("밴드: 내용 속 콜론은 그대로", ms[3].content === "시간:콜론", JSON.stringify(ms[3]));
+			check("밴드가 카톡 안드로이드로 읽히지 않음", detectFormat("2020년 2월 18일 오후 8:15, 홍길동 : 언닝\n") === "mobile-ko");
+		}
 
 		freshVault();
 		pl = await plugin();
@@ -1238,6 +1249,7 @@ async function plugin() {
 		check("예시: 시간 같은 쌍점은 이름으로 안 봄", parseExample("12:30 출발").every((x) => x.kind === "plain"));
 		const g = guideText();
 		check("사용법 노트에 기능 소제목과 예시 블록", ["## 백링크", "## 인덱스", "## 카톡 가져오기", "## 말풍선 보기", "## 책갈피", "## 검색", "## 삭제와 업데이트"].every((h) => g.includes(h)) && g.includes("```" + EXAMPLE_LANG + "\n"));
+		check("사용법: 밴드 채팅 파일", g.includes("BAND_Chat_방이름.txt") && g.includes("밴드 채팅을 알아서"));
 		freshVault();
 		const pl = await plugin();
 		const p1 = await pl.makeGuide();

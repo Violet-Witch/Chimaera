@@ -90,6 +90,12 @@ export function roomNameOf(head: string): string | null {
 	return null;
 }
 
+/** 밴드 채팅 파일 이름 "BAND_Chat_슈쥬.txt"에서 방 이름. 아니면 null */
+export function bandRoomName(fileName: string): string | null {
+	const m = /^BAND_Chat_(.+?)(?: \(\d+\))?\.txt$/i.exec(fileName.trim());
+	return m && m[1].trim() ? m[1].trim() : null;
+}
+
 // ── 2.1까지 저장한 카톡 폴더 → 채팅방 (업데이트 버튼) ──
 
 export interface RoomGuess {

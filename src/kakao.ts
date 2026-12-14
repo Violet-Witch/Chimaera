@@ -1,5 +1,5 @@
 // 카톡 내보내기 텍스트 읽기
-// 지원 양식: 안드로이드 한국어·영어, 아이폰 한국어, 윈도우 PC 한국어·영어
+// 지원 양식: 안드로이드 한국어·영어, 아이폰 한국어, 윈도우 PC 한국어·영어, 밴드 채팅
 import { P_COUNT, P_DAYS, asList, asNumber, isKakaoFile, migrate, readProps, setProps, splitFrontmatter, tailStart } from "./marks";
 import { GAP, NBSP, blockIdNumber, isGapLine, makeBlockId, parseChat, splitBlockId } from "./chat";
 
@@ -11,7 +11,7 @@ export interface KakaoMessage {
 	content: string;
 }
 
-export type KakaoFormat = "mobile-ko" | "mobile-ios" | "mobile-en" | "pc-ko" | "pc-en";
+export type KakaoFormat = "mobile-ko" | "mobile-ios" | "mobile-en" | "pc-ko" | "pc-en" | "band";
 
 const MONTHS: Record<string, number> = {
 	jan: 1, feb: 2, mar: 3, apr: 4, may: 5, jun: 6, jul: 7, aug: 8, sep: 9, sept: 9, oct: 10, nov: 11, dec: 12,
@@ -30,6 +30,9 @@ const MOBILE_STAMP: Record<"mobile-ko" | "mobile-ios" | "mobile-en", RegExp> = {
 	"mobile-ios": /^(\d{4})\. (\d{1,2})\. (\d{1,2})\. (?:오전|오후) \d{1,2}:\d{2}/,
 	"mobile-en": new RegExp(`^(\\d{1,2}) ${MONTH_NAMES} (\\d{4}) at \\d{1,2}:\\d{2} ?[ap]\\.?m\\.?`, "i"),
 };
+// 밴드 채팅: 머리글 없이 한 줄에 "2026년 12월 14일 21:51:보라:음" (24시간). 사진·파일은 "사진을 보냈습니다." 같은 글자로 남음
+const BAND_LINE = /^(\d{4})년 (\d{1,2})월 (\d{1,2})일 \d{1,2}:\d{2}:(.+?):(.*)$/;
+
 // 아이폰 날짜 바뀌는 줄
 const IOS_DAY_LINE = /^\d{4}년 \d{1,2}월 \d{1,2}일 \S+요일$/;
 
@@ -74,9 +77,10 @@ function isPcSystem(line: string, speakers: Set<string>): boolean {
 /** 파일 앞부분을 보고 양식 알아내기. 모르면 null */
 export function detectFormat(head: string): KakaoFormat | null {
 	const lines = head.replace(/^﻿/, "").replace(/\r\n?/g, "\n").split("\n").slice(0, 400);
-	const score: Record<KakaoFormat, number> = { "mobile-ko": 0, "mobile-ios": 0, "mobile-en": 0, "pc-ko": 0, "pc-en": 0 };
+	const score: Record<KakaoFormat, number> = { "mobile-ko": 0, "mobile-ios": 0, "mobile-en": 0, "pc-ko": 0, "pc-en": 0, band: 0 };
 	for (const l of lines) {
 		for (const f of ["mobile-ko", "mobile-ios", "mobile-en"] as const) if (MOBILE_STAMP[f].test(l)) score[f]++;
+		if (BAND_LINE.test(l)) score.band++;
 		for (const f of ["pc-ko", "pc-en"] as const) {
 			if (PC_SEPARATOR[f].test(l)) score[f] += 2;
 			if (PC_MESSAGE[f].test(l)) score[f]++;
@@ -108,6 +112,7 @@ export class KakaoReader {
 	feed(raw: string): KakaoMessage | null {
 		const line = raw.replace(/\r$/, "");
 		if (this.fmt === "pc-ko" || this.fmt === "pc-en") return this.feedPc(line);
+		if (this.fmt === "band") return this.feedBand(line);
 		return this.feedMobile(line, this.fmt);
 	}
 
@@ -143,6 +148,17 @@ export class KakaoReader {
 			this.started = true;
 			return this.end();
 		}
+		if (this.started) this.append(line);
+		return null;
+	}
+
+	private feedBand(line: string): KakaoMessage | null {
+		const m = BAND_LINE.exec(line.replace(/^\uFEFF/, ""));
+		if (m) {
+			this.started = true;
+			return this.push({ year: +m[1], month: +m[2], day: +m[3], sender: m[4], content: m[5] });
+		}
+		// 날짜가 없는 줄은 앞 메시지의 다음 줄
 		if (this.started) this.append(line);
 		return null;
 	}
