@@ -166,6 +166,8 @@ async function plugin() {
 	freshVault();
 	pl = await plugin();
 	s = pl.settings;
+	check("새 채팅방 폴더 이름 기본값은 채팅", s.kakaoFolderName === "채팅");
+	s.kakaoFolderName = "카톡"; // 아래 테스트는 예전 기본값 폴더로
 	s.kakaoNameMap = "홍길동=보라";
 	const k1 = fs.readFileSync(path.join(FIX, "kakao/1_처음내보낸거.txt"), "utf8");
 	const k2 = fs.readFileSync(path.join(FIX, "kakao/2_나중에내보낸거_겹침.txt"), "utf8");
@@ -1251,7 +1253,7 @@ async function plugin() {
 		]), JSON.stringify(ex));
 		check("예시: 시간 같은 쌍점은 이름으로 안 봄", parseExample("12:30 출발").every((x) => x.kind === "plain"));
 		const g = guideText();
-		check("사용법 노트에 기능 소제목과 예시 블록", ["## 백링크", "## 인덱스", "## 카톡 가져오기", "## 말풍선 보기", "## 책갈피", "## 검색", "## 삭제와 업데이트"].every((h) => g.includes(h)) && g.includes("```" + EXAMPLE_LANG + "\n"));
+		check("사용법 노트에 기능 소제목과 예시 블록", ["## 백링크", "## 인덱스", "## 채팅 가져오기", "## 말풍선 보기", "## 책갈피", "## 검색", "## 삭제와 업데이트"].every((h) => g.includes(h)) && g.includes("```" + EXAMPLE_LANG + "\n"));
 		check("사용법: 밴드 채팅 파일", g.includes("BAND_Chat_방이름.txt") && g.includes("밴드 채팅을 알아서"));
 		check("사용법: 설정 탭 이름 채팅", g.includes("백링크, 인덱스, 채팅, 말풍선") && !g.includes("카톡 탭") && !g.includes("'카톡' 탭"));
 		freshVault();

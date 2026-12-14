@@ -143,7 +143,7 @@ const DEFAULTS: Settings = {
 	kakaoEnabled: true,
 	kakaoOutputFolder: "",
 	kakaoUnit: "day",
-	kakaoFolderName: "카톡",
+	kakaoFolderName: "채팅",
 	kakaoDateFolders: true,
 	kakaoShowNames: true,
 	kakaoNameMap: "",
@@ -418,7 +418,7 @@ export default class Chimaera extends Plugin {
 		const used = new Set(rooms.map((r) => r.folder));
 		const base = this.kakaoBase();
 		if (!used.has(base)) return base;
-		const stem = (name ?? "").replace(/[\[\]#^|*"\\/<>:?]/g, "").replace(/^\.+/, "").trim() || this.settings.kakaoFolderName.trim() || "카톡";
+		const stem = (name ?? "").replace(/[\[\]#^|*"\\/<>:?]/g, "").replace(/^\.+/, "").trim() || this.settings.kakaoFolderName.trim() || "채팅";
 		let cand = joinPath(this.settings.kakaoOutputFolder, stem);
 		for (let i = 2; used.has(cand); i++) cand = joinPath(this.settings.kakaoOutputFolder, `${stem} ${i}`);
 		return cand;
@@ -1123,7 +1123,7 @@ export default class Chimaera extends Plugin {
 		this.addCommand({ id: "unlink-characters", name: "백링크 지우기", callback: () => this.removeLinks() });
 		this.addCommand({ id: "make-index", name: "인덱스 만들기", callback: () => this.runIndex() });
 		this.addCommand({ id: "remove-index", name: "인덱스 지우기", callback: () => this.removeIndex() });
-		this.addCommand({ id: "import-kakao", name: "카톡 파일 가져오기", callback: () => this.pickKakaoFile() });
+		this.addCommand({ id: "import-kakao", name: "채팅 파일 가져오기", callback: () => this.pickKakaoFile() });
 		this.addCommand({ id: "open-search", name: "키메라 검색", callback: () => this.openSearch() });
 		this.addCommand({ id: "make-guide", name: "사용법 노트 만들기", callback: () => void this.makeGuide() });
 		this.addCommand({
@@ -2402,7 +2402,7 @@ class ChimaeraModal extends Modal {
 			.addButton((b) => b.setButtonText("만들기").setCta().onClick(run(() => pl.runIndex())));
 		if (s.kakaoEnabled) {
 			new Setting(contentEl)
-				.setName("카톡")
+				.setName("채팅")
 				.setDesc("카톡이나 밴드에서 내보낸 txt 파일을 채팅방 폴더에 저장합니다.")
 				.addButton((b) => b.setButtonText("가져오기").setCta().onClick(run(() => pl.pickKakaoFile())));
 		}
@@ -2720,7 +2720,7 @@ class KakaoImportModal extends Modal {
 	onOpen() {
 		const { contentEl } = this;
 		contentEl.empty();
-		this.titleEl.setText("카톡 가져오기");
+		this.titleEl.setText("채팅 가져오기");
 		const s = this.plugin.settings;
 		if (s.kakaoFrom || s.kakaoTo)
 			contentEl.createEl("p", { text: `기간: ${s.kakaoFrom || "처음"} ~ ${s.kakaoTo || "끝"}`, cls: "setting-item-description" });
@@ -3433,7 +3433,7 @@ class ChimaeraSettingTab extends PluginSettingTab {
 			}));
 		new Setting(el)
 			.setName("사용")
-			.setDesc("끄면 리본 실행 창에서 카톡 줄이 빠집니다.")
+			.setDesc("끄면 리본 실행 창에서 채팅 줄이 빠집니다.")
 			.addToggle((t) => t.setValue(s.kakaoEnabled).onChange(async (v) => { s.kakaoEnabled = v; await save(); }));
 
 		// ── 채팅방 (2.2.0)
@@ -3488,7 +3488,7 @@ class ChimaeraSettingTab extends PluginSettingTab {
 		};
 
 		new Setting(el)
-			.setName("카톡 폴더를 만들 곳")
+			.setName("채팅 폴더를 만들 곳")
 			.setDesc("새 채팅방 폴더를 넣을 곳입니다. 이미 있는 폴더 중에서 하나를 고릅니다.");
 		this.tree(el, "kakaoOut", this.expandedKakao, {
 			selected: s.kakaoOutputFolder ? [s.kakaoOutputFolder] : [],
@@ -3499,9 +3499,9 @@ class ChimaeraSettingTab extends PluginSettingTab {
 		});
 
 		new Setting(el)
-			.setName("카톡 폴더 이름")
+			.setName("채팅 폴더 이름")
 			.setDesc("위에서 고른 곳 안에 이 이름으로 폴더를 새로 만들어 저장합니다. 이미 있으면 그 폴더에 이어서 저장합니다. 비우면 고른 곳에 바로 저장합니다. 이 폴더가 이미 다른 채팅방이면 가져오기 창이 방 이름으로 된 폴더를 대신 제안합니다(가져오기 창에서 바꿀 수 있음).")
-			.addText((t) => t.setPlaceholder("예: 케르베로스 카톡").setValue(s.kakaoFolderName).onChange(async (v) => { s.kakaoFolderName = v; await save(); updatePreview(); }));
+			.addText((t) => t.setPlaceholder("예: 케르베로스 채팅").setValue(s.kakaoFolderName).onChange(async (v) => { s.kakaoFolderName = v; await save(); updatePreview(); }));
 		previewEl = el.createEl("p", { cls: "setting-item-description chimaera-preview" });
 		updatePreview();
 
