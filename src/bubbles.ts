@@ -5,6 +5,7 @@
 import type { MarkdownPostProcessorContext } from "obsidian";
 import { ChatLine, messageBlockId, messageBlockLine, parseChat } from "./chat";
 import { P_COUNT, P_DAYS } from "./marks";
+import { LOOK_CLASSES } from "./theme";
 
 export interface BubbleOptions {
 	myName: string;
@@ -12,6 +13,8 @@ export interface BubbleOptions {
 	otherColor: string;
 	speakerColors?: Record<string, string>; // 사람마다 말풍선 색 (3.1.0): 이름 → #rrggbb. 없는 이름은 내/상대 색
 	fontScale: number; // 글자 크기, 본문 글자에 대한 % (2.4.0, 100이면 그대로)
+	lookKey?: string; // 어느 겉모양인지 (3.5.0, 테마 탭 "g" · 채팅방 테마 "r…")
+	lookCls?: string[]; // 상자에 붙일 겉모양 표시 (is-dark 등)
 	known: ReadonlySet<string>;
 	names: ReadonlySet<string>; // 설정의 '이름' 목록 (비면 키메라가 판단)
 	inScope: (path: string) => boolean; // 말풍선을 보여 줄 폴더 안인지
@@ -196,15 +199,22 @@ export function paintColors(el: HTMLElement, mine: string, other: string): void 
 	}
 }
 
+/** 겉모양 표시를 상자에 붙임 (3.5.0, 전에는 body에). 키메라 테마 CSS는 data-chimaera-look으로 그 상자만 찾음 */
+export function paintLook(el: HTMLElement, key: string | undefined, cls: string[] | undefined): void {
+	if (!key) return;
+	el.setAttribute("data-chimaera-look", key);
+	for (const c of LOOK_CLASSES) el.classList.toggle(c, !!cls?.includes(c));
+}
+
 /** 그 사람에게 정한 색이 있으면 그 말 줄에만 덮어씀 (내 말이든 상대 말이든) */
 export function paintSpeaker(row: HTMLElement, colors: Record<string, string> | undefined, speaker: string | null): void {
 	const c = speaker ? colors?.[speaker] : "";
 	if (c) paintColors(row, c, c);
 }
 
-export function bubbleProcessor(getOpt: () => BubbleOptions | null) {
+export function bubbleProcessor(getOpt: (sourcePath: string) => BubbleOptions | null) {
 	return (el: HTMLElement, ctx: MarkdownPostProcessorContext) => {
-		const opt = getOpt();
+		const opt = getOpt(ctx.sourcePath);
 		if (!opt || !opt.inScope(ctx.sourcePath)) return;
 		const p = el.querySelector(":scope > p") as HTMLElement | null;
 		if (!p) return;
@@ -226,6 +236,7 @@ export function bubbleProcessor(getOpt: () => BubbleOptions | null) {
 		const box = createDiv({ cls: "chimaera-chat" });
 		// 메시지 하나짜리 구간(2.2.0 블록)·라벨만 있는 구간은 문단 여백 대신 말풍선 사이 간격만
 		if (labelsOnly || section.every((c) => isMsg(c) || c.kind === "blank")) box.addClass("is-block");
+		paintLook(box, opt.lookKey, opt.lookCls);
 		paintColors(box, opt.mineColor, opt.otherColor);
 		if (opt.fontScale && opt.fontScale !== 100) box.style.fontSize = `${opt.fontScale}%`;
 

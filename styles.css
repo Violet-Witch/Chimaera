@@ -530,15 +530,14 @@ body.is-phone .chimaera-bookmark-modal .setting-item-description {
   max-width: 100%;
 }
 
-/* 말풍선 화면 배경색 (3.1.0): 설정에서 고르면 body.chimaera-has-bg에 색이 들어오고,
-   말풍선이 있는 노트의 읽기 화면 바탕만 칠함 (사용법 노트의 예시 말풍선만 있는 노트는 그대로) */
-.chimaera-has-bg .markdown-preview-view:has(.chimaera-chat:not(.is-example)),
-.chimaera-chat.is-example.has-bg {
+/* 말풍선 화면 배경색 (3.1.0): 설정에서 고르면 말풍선 상자에 chimaera-has-bg가 붙고 (3.5.0, 전에는 body),
+   그 상자가 있는 노트의 읽기 화면 바탕만 칠함 (사용법 노트의 예시 말풍선만 있는 노트는 그대로). 색 변수는 키메라가 겉모양마다 만들어 넣음 */
+.markdown-preview-view:has(.chimaera-chat.chimaera-has-bg:not(.is-example)),
+.chimaera-chat.is-example.chimaera-has-bg {
   background-color: var(--chimaera-chat-bg);
   color: var(--chimaera-chat-fg);
 }
-.chimaera-has-bg .markdown-preview-view .chimaera-chat:not(.is-example) :is(.chimaera-msg-name, .chimaera-chat-plain, .chimaera-chat-day, .chimaera-chat-month),
-.chimaera-chat.is-example.has-bg :is(.chimaera-msg-name, .chimaera-chat-plain, .chimaera-chat-day, .chimaera-chat-month) {
+.chimaera-chat.chimaera-has-bg :is(.chimaera-msg-name, .chimaera-chat-plain, .chimaera-chat-day, .chimaera-chat-month) {
   color: color-mix(in srgb, var(--chimaera-chat-fg) 72%, transparent);
 }
 .chimaera-sv-hint {
@@ -549,10 +548,10 @@ body.is-phone .chimaera-bookmark-modal .setting-item-description {
 
 /* 테마 탭 (3.1.0)
    색은 미믹과 같은 변수(--mk-*, --mimic-*)로 정함. 고른 색은 말풍선 상자·말 줄에 직접 들어와 가장 먼저 적용됨.
-   모드가 미믹 색이면 body.chimaera-kakao가 붙고, 미믹 기본값이 말풍선 노트의 읽기 화면에 깔림.
+   모드가 미믹 색이면 말풍선 상자에 chimaera-kakao가 붙고 (3.5.0, 전에는 body), 미믹 기본값이 그 상자가 있는 읽기 화면에 깔림.
    3.3.0: 기본값은 미믹 메모장 색 (--mm-*). 카톡 변수(--mk-*)는 메모장 변수를 따라가서, 메모장 테마 CSS와 카톡 테마 CSS가 둘 다 먹음.
    기본값은 :where로 감싸 우선순위를 0으로 둬서, 테마의 추가 CSS가 늘 이김 (미믹과 같은 순서) */
-:where(body.chimaera-kakao .markdown-preview-view:has(.chimaera-chat:not(.is-example)), body.chimaera-kakao .chimaera-chat.is-example) {
+:where(.markdown-preview-view:has(.chimaera-chat.chimaera-kakao:not(.is-example)), .chimaera-chat.chimaera-kakao.is-example) {
   --mimic-bg: #f4f1ea;
   --mimic-text: #1d1d1f;
   --mm-mine: #ffd84d;
@@ -576,7 +575,7 @@ body.is-phone .chimaera-bookmark-modal .setting-item-description {
   background-attachment: local;
   color: var(--mimic-text);
 }
-:where(body.chimaera-kakao.theme-dark:not(.chimaera-is-light), body.chimaera-kakao.chimaera-is-dark) :where(.markdown-preview-view:has(.chimaera-chat:not(.is-example)), .chimaera-chat.is-example) {
+:where(body.theme-dark .markdown-preview-view:has(.chimaera-chat.chimaera-kakao:not(.chimaera-is-light):not(.is-example)), body.theme-dark .chimaera-chat.chimaera-kakao.is-example:not(.chimaera-is-light), .markdown-preview-view:has(.chimaera-chat.chimaera-kakao.chimaera-is-dark:not(.is-example)), .chimaera-chat.chimaera-kakao.chimaera-is-dark.is-example) {
   --mimic-bg: #1f1f1f;
   --mimic-text: #ececec;
   --mm-other: #333335;
@@ -586,33 +585,33 @@ body.is-phone .chimaera-bookmark-modal .setting-item-description {
   --mm-sub: #8e8a80;
   --mm-pill: rgba(255, 255, 255, 0.1);
 }
-:where(body.chimaera-kakao.chimaera-is-transparent) :where(.markdown-preview-view:has(.chimaera-chat:not(.is-example)), .chimaera-chat.is-example) {
+:where(.markdown-preview-view:has(.chimaera-chat.chimaera-kakao.chimaera-is-transparent:not(.is-example)), .chimaera-chat.chimaera-kakao.chimaera-is-transparent.is-example) {
   background-color: transparent;
 }
-:where(body.chimaera-kakao.chimaera-is-transparent) :where(.chimaera-chat-day, .chimaera-chat-month) {
+:where(.chimaera-chat.chimaera-kakao.chimaera-is-transparent) :where(.chimaera-chat-day, .chimaera-chat-month) {
   color: var(--mk-name);
 }
 /* 말풍선 모양 '테두리만' (미믹처럼 선 색은 --mk-line, --mk-mine-line. 안 정했으면 말풍선 색에서) */
-:where(.chimaera-outline) .chimaera-chat .chimaera-bubble {
+.chimaera-chat:where(.chimaera-outline) .chimaera-bubble {
   background: transparent;
   color: var(--mimic-text, inherit);
   border: 1.5px solid var(--mk-line, color-mix(in srgb, var(--chimaera-other-bg) 55%, currentColor));
 }
-:where(.chimaera-outline) .chimaera-chat .chimaera-msg.is-mine .chimaera-bubble {
+.chimaera-chat:where(.chimaera-outline) .chimaera-msg.is-mine .chimaera-bubble {
   background: transparent;
   color: var(--mimic-text, inherit);
   border-color: var(--mk-mine-line, var(--chimaera-mine-bg));
 }
-:where(.chimaera-outline) .chimaera-chat .chimaera-msg.is-mine .chimaera-bubble a {
+.chimaera-chat:where(.chimaera-outline) .chimaera-msg.is-mine .chimaera-bubble a {
   color: var(--link-color);
 }
 /* 말풍선 모양 '접힌 네모' (3.3.0, 미믹 메모장과 같은 모양): 오른쪽 위 끝이 접힘. 이어 붙인 아래 조각은 안 접음 */
-:where(.chimaera-folded) .chimaera-chat .chimaera-bubble {
+.chimaera-chat:where(.chimaera-folded) .chimaera-bubble {
   position: relative;
   border-radius: 2px;
   clip-path: polygon(0 0, calc(100% - 10px) 0, 100% 10px, 100% 100%, 0 100%);
 }
-:where(.chimaera-folded) .chimaera-chat .chimaera-bubble::after {
+.chimaera-chat:where(.chimaera-folded) .chimaera-bubble::after {
   content: "";
   position: absolute;
   top: 0;
@@ -622,10 +621,10 @@ body.is-phone .chimaera-bookmark-modal .setting-item-description {
   background: linear-gradient(to bottom left, transparent 50%, rgba(0, 0, 0, 0.2) 50%);
   pointer-events: none;
 }
-:where(.chimaera-folded) .chimaera-chat .chimaera-msg.is-join-top .chimaera-bubble {
+.chimaera-chat:where(.chimaera-folded) .chimaera-msg.is-join-top .chimaera-bubble {
   clip-path: none;
 }
-:where(.chimaera-folded) .chimaera-chat .chimaera-msg.is-join-top .chimaera-bubble::after {
+.chimaera-chat:where(.chimaera-folded) .chimaera-msg.is-join-top .chimaera-bubble::after {
   display: none;
 }
 /* 테마 탭 추가 CSS 칸 */

@@ -20,7 +20,7 @@ import { addBookmarkLine, bookmarkKey, cleanBookmarkName, defaultBookmarkName, s
 import { EXAMPLE_LANG, parseExample } from "../src/example";
 import { paintColors, paintSpeaker } from "../src/bubbles";
 import { MIMIC_KAKAO, MIMIC_MEMO, hexColor, isMimicThemePath, kakaoColors, pickMimicLook, readMimicTheme } from "../src/mimic";
-import { CHAT_ROOT, DEFAULT_LOOK, LAST_CUSTOM, cleanLook, cleanSavedLooks, dropSavedLook, putSavedLook, renameSavedLook, snippetFonts, fontCss, lookColors, lookFromMimic, lookPalette, mapSelector, mimicCssToChimaera, scopeChatCss } from "../src/theme";
+import { CHAT_ROOT, DEFAULT_LOOK, chatRoot, lookHost, lookKey, lookClasses, GLOBAL_LOOK, LAST_CUSTOM, cleanLook, cleanSavedLooks, dropSavedLook, putSavedLook, renameSavedLook, snippetFonts, fontCss, lookColors, lookFromMimic, lookPalette, mapSelector, mimicCssToChimaera, scopeChatCss } from "../src/theme";
 import { guideText } from "../src/guide";
 import { blockIdOf, settleScroll, watchBlockLinks } from "../src/follow";
 import { filterInOrder, orderReplies, replyMessages } from "../src/replies";
@@ -764,7 +764,7 @@ async function plugin() {
 		check("모드가 비면 옵시디언 테마 색, 아니면 미믹 메모장 기본색 (시스템은 지금 화면 따라)", lookPalette("", true) === null && lookPalette("system", true)?.bg === "#1f1f1f" && lookPalette("system", false)?.bg === "#f4f1ea" && lookPalette("dark", false)?.other === "#333335" && lookPalette("light", true) === MIMIC_MEMO.light);
 		check("말풍선 모양 셋: 채움·테두리만·접힌 네모, 미믹 메모장의 둥근 모양은 채움", cleanLook({ bubble: "folded" }).bubble === "folded" && cleanLook({ bubble: "round" }).bubble === "fill"
 			&& lookFromMimic({ bubble: "folded" }, true, "").look.bubble === "folded" && lookFromMimic({ bubble: "round" }, true, "").look.bubble === "fill" && lookFromMimic({ bubble: "outline" }, true, "").look.bubble === "outline");
-		check("미믹 접힌 네모 표시도 키메라 이름으로", mapSelector("&.is-folded .mimic-memo-bubble") === `body.chimaera-folded ${CHAT_ROOT} .chimaera-bubble`);
+		check("미믹 접힌 네모 표시도 키메라 이름으로", mapSelector("&.is-folded .mimic-memo-bubble") === `body ${chatRoot("g", ".chimaera-folded")} .chimaera-bubble`);
 		const none = { bg: "", mine: "", other: "" };
 		check("고른 색만, 배경 없음·카톡 모드면 상자 배경색은 비움", JSON.stringify(lookColors({ ...DEFAULT_LOOK, mode: "light" }, { ...none, mine: "#123456", bg: "#abcdef" })) === JSON.stringify({ bg: "", mine: "#123456", other: "" })
 			&& lookColors(DEFAULT_LOOK, { ...none, bg: "#abcdef" }).bg === "#abcdef" && lookColors({ ...DEFAULT_LOOK, transparent: true }, { ...none, bg: "#abcdef" }).bg === ""
@@ -776,14 +776,14 @@ async function plugin() {
 		const R = CHAT_ROOT;
 		check("미믹 카톡 이름을 키메라 이름으로", mapSelector(".mimic-kakao-row.is-mine .mimic-kakao-bubble") === `body ${R} .chimaera-msg.is-mine .chimaera-bubble`
 			&& mapSelector(".mimic-block .mimic-kakao .mimic-kakao-bubble") === `body ${R} .chimaera-bubble`
-			&& mapSelector("&.is-dark:not(.is-light) .mimic-kakao") === `body.chimaera-is-dark:not(.chimaera-is-light) ${R}`
-			&& mapSelector("&.is-outline .mimic-kakao-row.is-other .mimic-kakao-bubble") === `body.chimaera-outline ${R} .chimaera-msg.is-other .chimaera-bubble`
+			&& mapSelector("&.is-dark:not(.is-light) .mimic-kakao") === `body ${chatRoot("g", ".chimaera-is-dark:not(.chimaera-is-light)")}`
+			&& mapSelector("&.is-outline .mimic-kakao-row.is-other .mimic-kakao-bubble") === `body ${chatRoot("g", ".chimaera-outline")} .chimaera-msg.is-other .chimaera-bubble`
 			&& mapSelector(".theme-dark & .mimic-kakao-name") === `body.theme-dark ${R} .chimaera-msg-name`
 			&& mapSelector(".chimaera-chat > .chimaera-msg") === `body ${R} > .chimaera-msg`, mapSelector(".mimic-block .mimic-kakao .mimic-kakao-bubble"));
 		check("미믹 날짜 칩(날짜 칸 안의 span)은 키메라 날짜 칸 자체로, 첫 말 줄은 이어진 말이 아닌 줄로",
 			mapSelector(".mimic-kakao-date span") === `body ${R} :is(.chimaera-chat-day, .chimaera-chat-month)` && mapSelector(".mimic-kakao-row.is-first .mimic-kakao-bubble") === `body ${R} .chimaera-msg:not(.is-follow) .chimaera-bubble`);
 		check("미믹 메모장 이름도 키메라 이름으로, 둥근 모양 표시도", mapSelector(".mimic-block-memo .mimic-memo-row.is-mine .mimic-memo-bubble") === `body ${R} .chimaera-msg.is-mine .chimaera-bubble`
-			&& mapSelector("&.is-round .mimic-memo .mimic-memo-name") === `body.chimaera-round ${R} .chimaera-msg-name`
+			&& mapSelector("&.is-round .mimic-memo .mimic-memo-name") === `body ${chatRoot("g", ".chimaera-round")} .chimaera-msg-name`
 			&& mapSelector(".mimic-memo-date span") === `body ${R} :is(.chimaera-chat-day, .chimaera-chat-month)`
 			&& mapSelector(".mimic-memo-row.is-first .mimic-memo-bubble") === `body ${R} .chimaera-msg:not(.is-follow) .chimaera-bubble`, mapSelector("&.is-round .mimic-memo .mimic-memo-name"));
 		check("메모 상자는 키메라에 없어서 그대로 (아무 데도 안 먹음)", mapSelector(".mimic-memo-note") === `body ${R} .mimic-memo-note` && (mimicCssToChimaera(".mimic-memo { --mm-mine: #f00; }") ?? "").includes(`body ${R} { --mm-mine: #f00; }`));
@@ -800,7 +800,7 @@ async function plugin() {
 		check("fonts 폴더의 글꼴 파일만", JSON.stringify(pl.fontFiles().map((f: any) => f.path)) === '["fonts/나눔.ttf"]');
 		pl.settings.bubbleLook = { ...DEFAULT_LOOK, font: "file:fonts/나눔.ttf", css: ".mimic-kakao-bubble { padding: 2px }" };
 		const st = pl.lookCss();
-		check("글꼴 파일·글꼴·추가 CSS가 한 덩어리로", st.css.includes("@font-face") && st.css.includes("app://local/fonts/") && st.css.includes(".chimaera-chat { font-family: \"chimaera-f-") && st.css.includes(".chimaera-bubble { padding: 2px }") && st.css.includes(CHAT_ROOT) && !st.badCss, st.css);
+		check("글꼴 파일·글꼴·추가 CSS가 한 덩어리로", st.css.includes("@font-face") && st.css.includes("app://local/fonts/") && st.css.includes(`${lookHost("g")} { font-family: \"chimaera-f-`) && st.css.includes(".chimaera-bubble { padding: 2px }") && st.css.includes(CHAT_ROOT) && !st.badCss, st.css);
 		pl.settings.bubbleLook.font = "file:fonts/없음.ttf";
 		pl.settings.bubbleLook.css = ".a {";
 		check("없는 글꼴 파일은 @font-face 없이, 괄호가 안 맞는 CSS는 빼고 알림", !pl.lookCss().css.includes("@font-face") && pl.lookCss().badCss);
@@ -1313,6 +1313,51 @@ async function plugin() {
 		pl3.keepPathPicks(outside("카톡방"));
 		check("카톡 폴더를 만들 곳이 지워지면 볼트 맨 바깥", pl3.settings.kakaoOutputFolder === "");
 		check("바뀐 게 없으면 거짓", pl3.keepPathPicks((p: string) => exists(p)) === false);
+	}
+
+	// ── 채팅방마다 테마 (3.5.0)
+	console.log("채팅방마다 테마");
+	{
+		check("겉모양 표시는 말풍선 상자에: 테마 탭은 g, 채팅방 테마는 테마마다 같은 표시", CHAT_ROOT === chatRoot(GLOBAL_LOOK) && lookKey("saved:파랑") === lookKey("saved:파랑") && lookKey("saved:파랑") !== lookKey("saved:빨강") && /^r[0-9a-z]+$/.test(lookKey("default:dark")));
+		check("채팅방 테마 CSS는 그 표시의 상자에만", mapSelector(".mimic-kakao-bubble", "rabc") === `body ${chatRoot("rabc")} .chimaera-bubble` && (mimicCssToChimaera(".mimic-kakao { --mk-mine: red; }", "rabc") ?? "").includes(lookHost("rabc")) && !(mimicCssToChimaera(".mimic-kakao { --mk-mine: red; }", "rabc") ?? "").includes(lookHost("g")));
+		check("상자 표시: 모양·모드·배경 없음·배경색", JSON.stringify(lookClasses({ ...DEFAULT_LOOK, mode: "dark", bubble: "outline", transparent: true }, false)) === JSON.stringify(["chimaera-outline", "chimaera-kakao", "chimaera-is-dark", "chimaera-is-transparent"]) && lookClasses(DEFAULT_LOOK, true).includes("chimaera-has-bg") && lookClasses(DEFAULT_LOOK, false).join() === "chimaera-round");
+		const css = fs.readFileSync(path.join(__dirname, "..", "styles.css"), "utf8");
+		check("styles.css는 body 대신 상자 표시를 봄", !/body\.chimaera-(kakao|has-bg|outline|folded|is-)/.test(css) && css.includes(".chimaera-chat.chimaera-kakao") && css.includes(".chimaera-chat:where(.chimaera-outline)"));
+		const def = { names: [], unit: "day", dateFolders: true, showNames: true, nameMap: "", speakers: "", follow: [...FOLLOW_KEYS] } as any;
+		check("채팅방 노트에 테마를 적고 읽음, 비면 테마 탭 따르기", readRoom(roomText({ ...def, theme: "saved:파랑" }), def)?.theme === "saved:파랑" && readRoom(roomText({ ...def, theme: "" }), def)?.theme === undefined && readRoom(roomText(def), def)?.theme === undefined);
+		freshVault();
+		wr("방A/키메라 채팅방.md", roomText({ ...def, theme: "saved:파랑" }));
+		wr("방A/2024/2024.01.01.md", "x\n");
+		wr("방B/키메라 채팅방.md", roomText(def));
+		wr("방B/2024.01.01.md", "x\n");
+		wr("방C/키메라 채팅방.md", roomText({ ...def, theme: "default:dark" }));
+		wr("밖.md", "x\n");
+		const pl = await plugin();
+		pl.settings.bubbleEnabled = true;
+		pl.settings.bubbleMineColor = "#ff0000";
+		pl.settings.savedLooks = [{ name: "파랑", look: { ...DEFAULT_LOOK, bubble: "folded", font: "name:파랑체", css: ".mimic-kakao-bubble { padding: 3px }" }, colors: { bg: "#001122", mine: "#0000ff", other: "" }, scale: 90 }];
+		const a = pl.bubbleOptions("방A/2024/2024.01.01.md");
+		check("채팅방 테마를 고른 방의 노트는 그 테마로 (안쪽 폴더까지)", a.lookKey === lookKey("saved:파랑") && a.mineColor === "#0000ff" && a.fontScale === 90 && a.lookCls.includes("chimaera-folded") && a.lookCls.includes("chimaera-has-bg"), JSON.stringify(a));
+		const b = pl.bubbleOptions("방B/2024.01.01.md");
+		const o = pl.bubbleOptions("밖.md");
+		check("테마를 안 고른 방·채팅방 밖 노트는 테마 탭 그대로", b.lookKey === "g" && b.mineColor === "#ff0000" && o.lookKey === "g" && o.lookCls.join() === "chimaera-round");
+		const c = pl.bubbleOptions("방C/2024.01.01.md");
+		check("미믹 기본 다크도 채팅방 테마로", c.lookKey === lookKey("default:dark") && c.lookCls.includes("chimaera-is-dark") && c.lookCls.includes("chimaera-kakao"));
+		const sheet = pl.lookSheet();
+		check("겉모양마다 스타일: 채팅방 테마의 배경색·글꼴·추가 CSS는 그 방 상자에만", sheet.includes(`${chatRoot(lookKey("saved:파랑"))} { --chimaera-chat-bg: #001122;`) && sheet.includes(`${lookHost(lookKey("saved:파랑"))} { font-family: "파랑체"`) && sheet.includes(`body ${chatRoot(lookKey("saved:파랑"))} .chimaera-bubble { padding: 3px }`) && !sheet.includes(`${chatRoot("g")} { --chimaera-chat-bg`), sheet);
+		check("테마 탭 바꿔도 채팅방 테마는 그대로", (await pl.useMimicLook("default:light", "미믹 기본 (라이트)", { mode: "light" }), pl.bubbleOptions("방A/2024/2024.01.01.md").lookKey === lookKey("saved:파랑") && pl.bubbleOptions("밖.md").lookCls.includes("chimaera-is-light")));
+		await pl.renameLook("파랑", "하늘");
+		check("내 테마 이름을 바꾸면 그 테마를 고른 채팅방도 새 이름으로", readRoom(rd("방A/키메라 채팅방.md")!, def)?.theme === "saved:하늘" && pl.bubbleOptions("방A/2024/2024.01.01.md").lookKey === lookKey("saved:하늘"));
+		await pl.deleteLook("하늘");
+		check("고른 내 테마를 지우면 테마 탭을 따름", pl.bubbleOptions("방A/2024/2024.01.01.md").lookKey === "g");
+		wr("mimic-themes/노을.json", JSON.stringify({ type: "mimic-theme", name: "노을", skins: { memo: { mode: "dark", bubble: "outline" } } }));
+		wr("방B/키메라 채팅방.md", roomText({ ...def, theme: "mimic-themes/노을.json" }));
+		const first = pl.bubbleOptions("방B/2024.01.01.md").lookKey;
+		await new Promise((r) => setTimeout(r, 300));
+		const after = pl.bubbleOptions("방B/2024.01.01.md");
+		check("미믹 테마 파일은 읽고 나서 그 테마로", first === "g" && after.lookKey === lookKey("mimic-themes/노을.json") && after.lookCls.includes("chimaera-outline"), `${first} ${JSON.stringify(after)}`);
+		pl.settings.bubbleEnabled = false;
+		check("말풍선 보기를 끄면 스타일 없음", pl.bubbleOptions("방A/2024/2024.01.01.md") === null);
 	}
 
 	console.log(failed ? `\n실패 ${failed}개` : "\n전부 통과");

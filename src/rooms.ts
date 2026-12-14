@@ -20,6 +20,7 @@ export interface RoomConf {
 	speakers: string; // 저장할 사람 줄마다, 비우면 전원
 	follow: FollowKey[]; // 채팅 탭 '새 채팅방 기본값'을 따르는 항목. 적힌 값 대신 기본값을 씀
 	app?: ChatApp; // 가져온 대화 파일 종류 (3.4.0). 없으면 그 전에 만든 채팅방이라 카톡
+	theme?: string; // 이 채팅방 노트에만 입힐 테마 (3.5.0, 테마 탭 목록과 같은 id). 없거나 비면 테마 탭을 따름
 }
 
 export type ChatApp = "kakao" | "band";
@@ -69,6 +70,7 @@ export function readRoom(text: string, fallback: RoomConf): RoomConf | null {
 		// 3.0까지 만든 채팅방은 follow가 없음 → 따로 정한 값 그대로 (예전과 같게)
 		follow: Array.isArray(o.follow) ? [...new Set(o.follow.filter(isFollowKey))] : [],
 		...(o.app === "kakao" || o.app === "band" ? { app: o.app } : {}),
+		...(typeof o.theme === "string" && o.theme ? { theme: o.theme } : {}),
 	};
 }
 

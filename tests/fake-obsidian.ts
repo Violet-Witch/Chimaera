@@ -55,13 +55,14 @@ export class Vault {
   async process(f: TFile, fn: (s: string) => string) { const o = await this.read(f); const n = fn(o); if (n !== o) await this.modify(f, n); return n; }
   on() { return {}; }
 }
-export class App { vault: Vault; metadataCache: any; fileManager: any; workspace: any = { on() { return {}; }, getLeavesOfType() { return []; }, getLeaf() { return { openFile: async () => {} }; } };
+export class App { vault: Vault; metadataCache: any; fileManager: any; workspace: any = { on() { return {}; }, onLayoutReady() {}, getLeavesOfType() { return []; }, getLeaf() { return { openFile: async () => {} }; } };
   local: Record<string, unknown> = {}; // 옵시디언 볼트별 localStorage 흉내 (기기마다, 동기화 안 됨)
   loadLocalStorage(k: string) { return this.local[k] ?? null; }
   saveLocalStorage(k: string, v: unknown) { if (v === null || v === undefined) delete this.local[k]; else this.local[k] = v; }
   constructor(root: string) { this.vault = new Vault(root);
     const vault = this.vault;
     this.metadataCache = {
+      on() { return {}; },
       getFileCache: (f: TFile) => { const t = fs.readFileSync(path.join(root, f.path), "utf8");
         return { frontmatter: parseFm(t), links: [...t.matchAll(/\[\[([^\]|]+)(?:\|[^\]]*)?\]\]/g)].map(m => ({ link: m[1] })) }; },
       fileToLinktext: (f: TFile) => { const same = vault.getMarkdownFiles().filter(x => x.basename === f.basename); return same.length > 1 ? f.path.replace(/\.md$/, "") : f.basename; },

@@ -40,11 +40,11 @@ import { DayPiece, NoteParts, buildNote, layoutPath, mergePieces, mergeProps, no
 import { FOLLOW_KEYS, FollowKey, KakaoUnit, ROOM_NOTE, RoomConf, RoomGuess, guessRoom, mergeGuesses, readRoom, resolveRoom, bandRoomName, roomNameOf, roomText, savedDays, appLabel } from "./rooms";
 import type { ButtonComponent } from "obsidian";
 import { Character, InlineRecord, applyBottom, applyInline, hasOurMarks, removeAll, renameInRecords } from "./links";
-import { P_INDEX, hasOldMarks, isKakaoFile, migrate, readProps, setProps, splitFrontmatter } from "./marks";
+import { P_INDEX, P_ROOM, hasOldMarks, isKakaoFile, migrate, readProps, setProps, splitFrontmatter } from "./marks";
 import { Picked, checkFolder, folderIn, inheritedFrom, keepFolders, outside, setDeep, uncheckFolder } from "./folders";
-import { BubbleOptions, bubbleProcessor, textOn } from "./bubbles";
+import { BubbleOptions, bubbleProcessor, paintLook, textOn } from "./bubbles";
 import { ChatColors, MIMIC_PLUGIN_ID, isMimicThemePath, pickMimicLook, readMimicTheme } from "./mimic";
-import { ChatLook, DEFAULT_LOOK, FONT_EXT, FONT_FOLDER, LAST_CUSTOM, LookMode, SAVED_PREFIX, SavedLook, cleanLook, cleanSavedLooks, dropSavedLook, fontLabel, lookColors, lookFromMimic, lookPalette, lookStyle, putSavedLook, renameSavedLook, sameLook, cleanShape, SnippetFont, snippetFonts } from "./theme";
+import { ChatLook, DEFAULT_LOOK, GLOBAL_LOOK, chatRoot, lookClasses, lookKey, FONT_EXT, FONT_FOLDER, LAST_CUSTOM, LookMode, SAVED_PREFIX, SavedLook, cleanLook, cleanSavedLooks, dropSavedLook, fontLabel, lookColors, lookFromMimic, lookPalette, lookStyle, putSavedLook, renameSavedLook, sameLook, cleanShape, SnippetFont, snippetFonts } from "./theme";
 import { ChatIndex, Hit, pushHistory, tokenRegex, tokens } from "./search";
 import { ChimaeraSearchView, SEARCH_VIEW } from "./searchView";
 import { addBookmarkLine, cleanBookmarkName, defaultBookmarkName, isBookmarkLine, sortBookmarks } from "./bookmarks";
@@ -487,11 +487,7 @@ export default class Chimaera extends Plugin {
 
 	onunload() {
 		document.body?.removeClass("chimaera-hide-rooms");
-		document.body?.removeClass("chimaera-has-bg");
-		document.body?.style.removeProperty("--chimaera-chat-bg");
-		document.body?.style.removeProperty("--chimaera-chat-fg");
-		document.body?.removeClass("chimaera-outline", "chimaera-round", "chimaera-folded", "chimaera-kakao", "chimaera-is-dark", "chimaera-is-light", "chimaera-is-transparent");
-		document.body?.style.removeProperty("--mimic-bg-user");
+		window.clearTimeout(this.roomLookTimer);
 		this.lookEl?.remove();
 	}
 
@@ -501,50 +497,145 @@ export default class Chimaera extends Plugin {
 		return lookColors(s.bubbleLook, { bg: s.bubbleBgColor, mine: s.bubbleMineColor, other: s.bubbleOtherColor });
 	}
 
-	/** 말풍선 화면 배경색 (3.1.0): styles.css가 body.chimaera-has-bg 아래 말풍선 노트 읽기 화면에만 칠함 */
-	applyChatBg() {
-		const body = document.body;
-		if (!body) return;
-		const bg = this.settings.bubbleEnabled ? this.chatColors().bg : "";
-		body.toggleClass("chimaera-has-bg", !!bg);
-		if (bg) {
-			body.style.setProperty("--chimaera-chat-bg", bg);
-			body.style.setProperty("--chimaera-chat-fg", textOn(bg) || "inherit");
-		} else {
-			body.style.removeProperty("--chimaera-chat-bg");
-			body.style.removeProperty("--chimaera-chat-fg");
-		}
-	}
-
 	lookEl: HTMLStyleElement | null = null;
 
 	/** 테마 탭의 글꼴·추가 CSS로 만든 스타일. badCss면 추가 CSS는 괄호가 안 맞아 뺐음 */
 	lookCss(): { css: string; badCss: boolean } {
-		return lookStyle(this.settings.bubbleLook, (path) => {
-			const f = this.app.vault.getAbstractFileByPath(path);
-			return f instanceof TFile ? this.app.vault.getResourcePath(f) : null;
+		return lookStyle(this.settings.bubbleLook, (path) => this.fontUrl(path));
+	}
+
+	private fontUrl(path: string): string | null {
+		const f = this.app.vault.getAbstractFileByPath(path);
+		return f instanceof TFile ? this.app.vault.getResourcePath(f) : null;
+	}
+
+	// ── 채팅방마다 테마 (3.5.0) ──
+	// 채팅방 노트 속성(chimaera-room)의 theme에 테마 id를 적음 (테마 탭 목록과 같은 id). 비면 테마 탭을 따름.
+	// 겉모양은 말풍선 상자의 data-chimaera-look으로 나눔: 테마 탭은 "g", 채팅방 테마는 lookKey(id)
+
+	/** mimic-themes 폴더 테마 파일을 읽어 둔 것 (경로 → 겉모양, 못 읽으면 null) */
+	private themeFileLooks = new Map<string, any>();
+	private themeFileLoading = new Set<string>();
+
+	/** 테마 id → 미믹 겉모양 값. 아직 안 읽은 테마 파일이면 undefined (읽고 나서 다시 그림) */
+	private mimicLookOf(id: string): any {
+		if (id === "default:light") return { mode: "light" };
+		if (id === "default:dark") return { mode: "dark" };
+		if (id === "tab") {
+			const sk = (this.app as any).plugins?.plugins?.[MIMIC_PLUGIN_ID]?.settings?.skins;
+			return pickMimicLook({ memo: sk?.memo?.look }) ?? pickMimicLook({ kakao: sk?.kakao?.look }) ?? null;
+		}
+		if (!isMimicThemePath(id)) return null;
+		if (this.themeFileLooks.has(id)) return this.themeFileLooks.get(id);
+		if (!this.themeFileLoading.has(id)) {
+			this.themeFileLoading.add(id);
+			const f = this.app.vault.getAbstractFileByPath(id);
+			void (f instanceof TFile ? this.app.vault.cachedRead(f).then((t) => readMimicTheme(t, f.path)?.look ?? null) : Promise.resolve(null))
+				.catch(() => null)
+				.then((look) => {
+					this.themeFileLoading.delete(id);
+					this.themeFileLooks.set(id, look);
+					if (look) this.refreshRoomLooks(true);
+				});
+		}
+		return undefined;
+	}
+
+	/** 테마 id와 그 미믹 겉모양 → 키메라 겉모양 묶음. 못 찾으면 null */
+	private bundleFrom(id: string, look: any): Omit<SavedLook, "name"> | null {
+		const s = this.settings;
+		if (id.startsWith(SAVED_PREFIX)) {
+			const m = s.savedLooks.find((x) => SAVED_PREFIX + x.name === id);
+			return m ? { look: { ...m.look, theme: id }, colors: { ...m.colors }, scale: m.scale } : null;
+		}
+		if (id === "chimaera") return { look: { ...DEFAULT_LOOK, theme: id, font: s.bubbleThemeFont ? "" : s.bubbleLook.font }, colors: { bg: "", mine: "", other: "" }, scale: 100 };
+		if (!look) return null;
+		const t = lookFromMimic(look, s.bubbleThemeFont, s.bubbleLook.font);
+		return { look: { ...t.look, theme: id }, colors: t.colors, scale: t.scale ?? s.bubbleFontScale };
+	}
+
+	/** 채팅방 테마 id → 겉모양 묶음. 비었거나 못 찾은 테마(지운 내 테마 등)면 null = 테마 탭 따르기 */
+	themeBundle(id: string): Omit<SavedLook, "name"> | null {
+		if (!id) return null;
+		if (id.startsWith(SAVED_PREFIX) || id === "chimaera") return this.bundleFrom(id, null);
+		const look = this.mimicLookOf(id);
+		return look ? this.bundleFrom(id, look) : null;
+	}
+
+	/** 노트가 든 채팅방의 채팅방 노트 (그 폴더부터 바깥으로 가장 가까운 것). 없으면 null */
+	roomNoteOf(path: string): TFile | null {
+		let dir = path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : "";
+		for (;;) {
+			const f = this.app.vault.getAbstractFileByPath(joinPath(dir, `${ROOM_NOTE}.md`));
+			if (f instanceof TFile) return f;
+			if (!dir) return null;
+			dir = dir.includes("/") ? dir.slice(0, dir.lastIndexOf("/")) : "";
+		}
+	}
+
+	/** 채팅방 노트에 적힌 테마 id (옵시디언이 읽어 둔 속성). 없으면 "" */
+	roomThemeId(room: TFile): string {
+		const v = (this.app.metadataCache.getFileCache(room)?.frontmatter as any)?.[P_ROOM]?.theme;
+		return typeof v === "string" ? v : "";
+	}
+
+	/** 그 노트에 입힐 겉모양: 채팅방 테마가 있으면 그것, 없으면 테마 탭 */
+	lookFor(path?: string): { key: string; b: Omit<SavedLook, "name"> } {
+		const room = path ? this.roomNoteOf(path) : null;
+		const id = room ? this.roomThemeId(room) : "";
+		const b = this.themeBundle(id);
+		return b ? { key: lookKey(id), b } : { key: GLOBAL_LOOK, b: this.currentLook() };
+	}
+
+	/** 지금 쓰는 겉모양 전부 (테마 탭 + 채팅방마다 고른 테마) */
+	private looksInUse(): { key: string; b: Omit<SavedLook, "name"> }[] {
+		const out = [{ key: GLOBAL_LOOK, b: this.currentLook() }];
+		for (const f of this.app.vault.getMarkdownFiles()) {
+			if (!isRoomNote(f)) continue;
+			const id = this.roomThemeId(f);
+			const b = this.themeBundle(id);
+			if (b && !out.some((x) => x.key === lookKey(id))) out.push({ key: lookKey(id), b });
+		}
+		return out;
+	}
+
+	/** 겉모양 하나의 상자 표시 이름 */
+	lookClassesOf(b: Omit<SavedLook, "name">): string[] {
+		return lookClasses(b.look, !!lookColors(b.look, b.colors).bg);
+	}
+
+	/** 겉모양마다 만드는 스타일: 배경색 변수, 글꼴·추가 CSS (그 겉모양의 상자에만) */
+	lookSheet(): string {
+		const parts: string[] = [];
+		for (const { key, b } of this.looksInUse()) {
+			const c = lookColors(b.look, b.colors);
+			const vars: string[] = [];
+			if (c.bg) vars.push(`--chimaera-chat-bg: ${c.bg};`, `--chimaera-chat-fg: ${textOn(c.bg) || "inherit"};`);
+			const userBg = b.look.mode && !b.look.transparent ? b.colors.bg : "";
+			if (userBg) vars.push(`--mimic-bg-user: ${userBg};`);
+			if (vars.length) parts.push(`${chatRoot(key)} { ${vars.join(" ")} }`);
+			const st = lookStyle(b.look, (path) => this.fontUrl(path), key).css;
+			if (st) parts.push(st);
+		}
+		return parts.join("\n");
+	}
+
+	/** 화면에 남은 말풍선 상자의 겉모양 표시를 지금 값으로 */
+	private repaintBoxes() {
+		if (typeof document === "undefined" || typeof document.querySelectorAll !== "function") return;
+		const cls = new Map(this.looksInUse().map((x) => [x.key, this.lookClassesOf(x.b)]));
+		const on = this.settings.bubbleEnabled;
+		document.querySelectorAll<HTMLElement>(".chimaera-chat[data-chimaera-look]").forEach((box) => {
+			const key = box.getAttribute("data-chimaera-look") ?? GLOBAL_LOOK;
+			paintLook(box, key, on ? cls.get(key) ?? [] : []);
 		});
 	}
 
-	/** 테마 탭 값을 화면에 입힘: 배경색, 말풍선 모양, 글꼴·추가 CSS */
+	/** 테마 탭·채팅방 테마 값을 화면에 입힘: 말풍선 모양 표시, 배경색, 글꼴·추가 CSS */
 	applyLook() {
-		this.applyChatBg();
-		const body = document.body;
-		if (!body) return;
-		const on = this.settings.bubbleEnabled;
-		const l = this.settings.bubbleLook;
-		// 미믹 바깥 상자의 표시(is-dark 등)를 body에. 테마 CSS가 이 이름으로 바뀌어 들어옴
-		body.toggleClass("chimaera-outline", on && l.bubble === "outline");
-		body.toggleClass("chimaera-round", on && l.bubble === "fill"); // 미믹 메모장 CSS의 .is-round
-		body.toggleClass("chimaera-folded", on && l.bubble === "folded");
-		body.toggleClass("chimaera-kakao", on && !!l.mode);
-		body.toggleClass("chimaera-is-dark", on && l.mode === "dark");
-		body.toggleClass("chimaera-is-light", on && l.mode === "light");
-		body.toggleClass("chimaera-is-transparent", on && l.transparent);
-		const userBg = on && l.mode && !l.transparent ? this.settings.bubbleBgColor : "";
-		if (userBg) body.style.setProperty("--mimic-bg-user", userBg);
-		else body.style.removeProperty("--mimic-bg-user");
-		const css = on ? this.lookCss().css : "";
+		this.repaintBoxes();
+		if (typeof document === "undefined" || !document.head) return;
+		const css = this.settings.bubbleEnabled ? this.lookSheet() : "";
 		if (!css) { this.lookEl?.remove(); this.lookEl = null; return; }
 		if (!this.lookEl) {
 			this.lookEl = document.createElement("style");
@@ -552,6 +643,22 @@ export default class Chimaera extends Plugin {
 			document.head.appendChild(this.lookEl);
 		}
 		this.lookEl.textContent = css;
+	}
+
+	/** 채팅방마다 고른 테마 (경로=id). 바뀌었는지 보려고 */
+	private roomLookSig = "";
+	private roomLookTimer = 0;
+
+	/** 채팅방 테마가 바뀌었으면(force면 늘) 다시 입히고 다시 그림 */
+	refreshRoomLooks(force = false) {
+		const sig = this.app.vault.getMarkdownFiles().filter(isRoomNote).map((f) => `${f.path}=${this.roomThemeId(f)}`).sort().join("\n");
+		if (!force && sig === this.roomLookSig) return;
+		this.roomLookSig = sig;
+		window.clearTimeout(this.roomLookTimer);
+		this.roomLookTimer = window.setTimeout(() => {
+			this.applyLook();
+			this.rerenderPreviews();
+		}, 200);
 	}
 
 	snippetFontList: SnippetFont[] = []; // 스니펫 CSS의 @font-face (설정 화면을 열 때 읽음)
@@ -607,6 +714,7 @@ export default class Chimaera extends Plugin {
 			try {
 				const t = readMimicTheme(await this.app.vault.cachedRead(f), f.path);
 				if (t) out.push({ id: f.path, label: `테마: ${t.name}`, look: t.look });
+				this.themeFileLooks.set(f.path, t?.look ?? null);
 			} catch (e) {
 				console.error("[키메라] 미믹 테마 파일을 못 읽음", f.path, e);
 			}
@@ -642,6 +750,7 @@ export default class Chimaera extends Plugin {
 		s.savedLooks = putSavedLook(s.savedLooks, { name: n, ...this.currentLook() });
 		s.bubbleLook = { ...s.bubbleLook, theme: SAVED_PREFIX + n };
 		await this.saveSettings();
+		this.refreshRoomLooks(true); // 같은 이름을 고른 채팅방도 새 값으로
 		say(`키메라가 '${n}' 테마를 저장했습니다.`);
 	}
 
@@ -653,6 +762,11 @@ export default class Chimaera extends Plugin {
 		s.savedLooks = next;
 		if (s.bubbleLook.theme === SAVED_PREFIX + from) s.bubbleLook = { ...s.bubbleLook, theme: SAVED_PREFIX + to.trim() };
 		await this.saveSettings();
+		// 이 테마를 고른 채팅방도 새 이름으로
+		for (const r of await this.rooms()) {
+			if (r.conf.theme === SAVED_PREFIX + from) await this.saveRoom(r.file, { ...r.conf, theme: SAVED_PREFIX + to.trim() });
+		}
+		this.refreshRoomLooks(true);
 		return true;
 	}
 
@@ -662,34 +776,21 @@ export default class Chimaera extends Plugin {
 		s.savedLooks = dropSavedLook(s.savedLooks, name);
 		if (s.bubbleLook.theme === SAVED_PREFIX + name) s.bubbleLook = { ...s.bubbleLook, theme: "" };
 		await this.saveSettings();
+		this.refreshRoomLooks(true); // 이 테마를 고른 채팅방은 테마 탭을 따름
 		say(`키메라가 '${name}' 테마를 지웠습니다.`);
 	}
 
 	/** 테마를 골라 테마 탭 값을 한 번에 바꿈 (사람마다 정한 색은 그대로). 키메라 기본은 처음 겉모양으로, 내 테마는 저장한 값 그대로 */
 	async useMimicLook(id: string, label: string, look: any) {
 		const s = this.settings;
-		const mine = id.startsWith(SAVED_PREFIX) ? s.savedLooks.find((x) => SAVED_PREFIX + x.name === id) : undefined;
-		if (id.startsWith(SAVED_PREFIX) && !mine) return;
-		const pick = mine ? { ...mine, look: { ...mine.look }, colors: { ...mine.colors } } : null; // 직전 사용자 설정을 고를 때 덮어쓰기 전에 떠 둠
+		const pick = this.bundleFrom(id, look); // 직전 사용자 설정을 고를 때 덮어쓰기 전에 떠 둠
+		if (!pick) return;
 		this.keepLastCustom();
-		if (pick) {
-			s.bubbleLook = { ...pick.look, theme: id };
-			s.bubbleMineColor = pick.colors.mine;
-			s.bubbleOtherColor = pick.colors.other;
-			s.bubbleBgColor = pick.colors.bg;
-			s.bubbleFontScale = pick.scale;
-		} else if (id === "chimaera") {
-			s.bubbleLook = { ...DEFAULT_LOOK, theme: id, font: s.bubbleThemeFont ? "" : s.bubbleLook.font };
-			s.bubbleMineColor = s.bubbleOtherColor = s.bubbleBgColor = "";
-			s.bubbleFontScale = 100;
-		} else {
-			const t = lookFromMimic(look, s.bubbleThemeFont, s.bubbleLook.font);
-			s.bubbleLook = { ...t.look, theme: id };
-			s.bubbleMineColor = t.colors.mine;
-			s.bubbleOtherColor = t.colors.other;
-			s.bubbleBgColor = t.colors.bg;
-			if (t.scale !== null) s.bubbleFontScale = t.scale;
-		}
+		s.bubbleLook = { ...pick.look, theme: id };
+		s.bubbleMineColor = pick.colors.mine;
+		s.bubbleOtherColor = pick.colors.other;
+		s.bubbleBgColor = pick.colors.bg;
+		s.bubbleFontScale = pick.scale;
 		await this.saveSettings();
 		this.applyLook();
 		this.rerenderPreviews();
@@ -1153,7 +1254,7 @@ export default class Chimaera extends Plugin {
 		// ── 말풍선 보기·검색 (1.4.0)
 		this.chatIndex = new ChatIndex(this.app, () => new Set(this.settings.chatNames), () => this.settings.bubbleMyName);
 		this.registerView(SEARCH_VIEW, (leaf) => new ChimaeraSearchView(leaf, this));
-		this.registerMarkdownPostProcessor(bubbleProcessor(() => this.bubbleOptions()));
+		this.registerMarkdownPostProcessor(bubbleProcessor((path) => this.bubbleOptions(path)));
 		// 예시 말풍선 코드블록 (3.0.0). 말풍선 보기를 꺼도 예시는 보임
 		this.registerMarkdownCodeBlockProcessor(EXAMPLE_LANG, exampleProcessor(() => ({
 			myName: this.settings.bubbleMyName,
@@ -1161,9 +1262,21 @@ export default class Chimaera extends Plugin {
 			otherColor: this.chatColors().other,
 			speakerColors: this.settings.bubbleSpeakerColors,
 			bgColor: this.chatColors().bg,
+			lookKey: GLOBAL_LOOK,
+			lookCls: this.settings.bubbleEnabled ? this.lookClassesOf(this.currentLook()) : [],
 		})));
 		this.applyRoomNoteHiding(); // 채팅방 노트 숨기기 (2.2.0, 기기마다)
 		this.applyLook();
+		// 채팅방 테마 (3.5.0): 채팅방 노트 속성이 바뀌거나 채팅방이 생기고 없어지면 다시 입힘. 테마 파일이 바뀌면 다시 읽음
+		this.app.workspace.onLayoutReady(() => this.refreshRoomLooks(true));
+		this.registerEvent(this.app.metadataCache.on("changed", (f) => { if (isRoomNote(f)) this.refreshRoomLooks(); }));
+		this.registerEvent(this.app.vault.on("delete", (f) => { if (f instanceof TFile && isRoomNote(f)) this.refreshRoomLooks(); }));
+		this.registerEvent(this.app.vault.on("rename", (f) => { if (f instanceof TFile && isRoomNote(f)) this.refreshRoomLooks(); }));
+		this.registerEvent(this.app.vault.on("modify", (f) => {
+			if (!this.themeFileLooks.has(f.path)) return;
+			this.themeFileLooks.delete(f.path);
+			this.refreshRoomLooks(true);
+		}));
 		const forget = (f: TAbstractFile) => { if (f instanceof TFile) this.chatIndex.forget(f.path); };
 		this.registerEvent(this.app.vault.on("modify", forget));
 		this.registerEvent(this.app.vault.on("delete", forget));
@@ -1226,16 +1339,20 @@ export default class Chimaera extends Plugin {
 	}
 
 
-	bubbleOptions(): BubbleOptions | null {
+	/** 말풍선을 그릴 값. path를 주면 그 노트가 든 채팅방의 테마로 (3.5.0) */
+	bubbleOptions(path?: string): BubbleOptions | null {
 		const s = this.settings;
 		if (!s.bubbleEnabled) return null;
-		const c = this.chatColors();
+		const { key, b } = this.lookFor(path);
+		const c = lookColors(b.look, b.colors);
 		return {
 			myName: s.bubbleMyName,
 			mineColor: c.mine,
 			otherColor: c.other,
 			speakerColors: s.bubbleSpeakerColors,
-			fontScale: s.bubbleFontScale,
+			fontScale: b.scale,
+			lookKey: key,
+			lookCls: this.lookClassesOf(b),
 			known: this.chatIndex.known,
 			names: new Set(s.chatNames),
 			inScope: (path) => this.inBubbleScope(path),
@@ -3641,6 +3758,24 @@ class ChimaeraSettingTab extends PluginSettingTab {
 				.setName("저장할 사람")
 				.setDesc("한 줄에 하나씩. 비우면 모두 저장합니다.")
 				.addTextArea((t) => t.setValue(conf.speakers).onChange((v) => { conf.speakers = v; save(); }));
+			new Setting(box)
+				.setName("테마")
+				.setDesc("이 채팅방의 채팅 노트에만 입힐 테마입니다. 테마 탭 따르기면 테마 탭 겉모양 그대로입니다. 사람마다 색은 테마 탭 값을 같이 씁니다.")
+				.addDropdown((d) => {
+					d.addOption("", "테마 탭 따르기");
+					d.setValue("");
+					const saved = pl.settings.savedLooks.map((x) => ({ id: SAVED_PREFIX + x.name, label: `내 테마: ${x.name}` }));
+					void pl.mimicLooks().then((mimic) => {
+						const list = [...saved, ...mimic];
+						for (const t of list) d.addOption(t.id, t.label);
+						if (conf.theme && list.some((t) => t.id === conf.theme)) d.setValue(conf.theme);
+						d.onChange((v) => {
+							if (v) conf.theme = v;
+							else delete conf.theme;
+							save();
+						});
+					});
+				});
 			new Setting(box)
 				.setName("이 채팅방 잊기")
 				.setDesc("이 폴더의 '키메라 채팅방' 노트만 휴지통으로 보냅니다. 저장된 채팅 노트는 그대로입니다.")

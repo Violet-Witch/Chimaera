@@ -7,7 +7,7 @@
 //   보라: 아침 뭐 먹지  이름: 내용 = 새 말풍선
 //   둘째 줄           이름 없는 줄 = 바로 위 말풍선에 이어짐
 //   나: 좋아           '나' 또는 설정의 '내 이름'이면 오른쪽
-import { paintColors, paintSpeaker, textOn } from "./bubbles";
+import { paintColors, paintLook, paintSpeaker, textOn } from "./bubbles";
 
 export const EXAMPLE_LANG = "chimaera-chat";
 
@@ -55,6 +55,8 @@ export interface ExampleOptions {
 	otherColor: string;
 	speakerColors?: Record<string, string>;
 	bgColor?: string; // 말풍선 화면 배경색 (3.1.0)
+	lookKey?: string; // 테마 탭 겉모양 (3.5.0)
+	lookCls?: string[];
 }
 
 /** 코드블록 처리기: 말풍선 화면(.chimaera-chat)을 작게 그림 */
@@ -62,9 +64,10 @@ export function exampleProcessor(getOpt: () => ExampleOptions) {
 	return (src: string, el: HTMLElement) => {
 		const opt = getOpt();
 		const box = el.createDiv({ cls: "chimaera-chat is-example" });
+		paintLook(box, opt.lookKey, opt.lookCls);
 		paintColors(box, opt.mineColor, opt.otherColor);
 		if (opt.bgColor) {
-			box.addClass("has-bg");
+			box.addClass("chimaera-has-bg");
 			box.style.setProperty("--chimaera-chat-bg", opt.bgColor);
 			box.style.setProperty("--chimaera-chat-fg", textOn(opt.bgColor) || "inherit");
 		}
