@@ -1379,6 +1379,8 @@ async function plugin() {
 		check("이상한 값은 빈 목록으로", Array.isArray(pl.settings.bubbleMyOtherNames) && pl.settings.bubbleMyOtherNames.length === 0);
 		pl.data = { bubbleMyName: "보라", bubbleMyOtherNames: ["보라돌이", 3, ""] };
 		await pl.onload();
+		const { guideText } = await import("../src/guide");
+		check("사용법: 다른 내 이름", guideText().includes("**다른 내 이름**"));
 		check("글자인 이름만 남김", JSON.stringify(pl.settings.bubbleMyOtherNames) === '["보라돌이"]');
 	}
 
