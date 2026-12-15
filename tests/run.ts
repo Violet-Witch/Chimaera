@@ -794,6 +794,22 @@ async function plugin() {
 		check("사람마다 꾸미기·키메라에 없는 것", mapSelector('[data-name="외계인"] .mimic-kakao-bubble') === `body ${R} [data-name="외계인"] .chimaera-bubble` && mapSelector(".mimic-kakao-avatar") === `body ${R} .mimic-kakao-avatar`);
 		const tr = mimicCssToChimaera(`.mimic-kakao { --mk-mine: #f00; background-image: none; }\n.mimic-kakao-date span, .mimic-kakao-notice span { padding: 0; }\n@media (max-width: 400px) { .mimic-kakao-bubble { font-size: 12px; } }\n--mk-name: red;`) ?? "";
 		check("규칙마다: 여러 선택자, @media 안쪽, 맨 바깥 선언", tr.includes(`body ${R} { --mk-mine: #f00; background-image: none; }`) && tr.includes(`body ${R} :is(.chimaera-chat-day, .chimaera-chat-month),\nbody ${R} .mimic-kakao-notice span {`) && tr.includes(`@media (max-width: 400px) {\nbody ${R} .chimaera-bubble {`) && tr.includes(`body ${R} { --mk-name: red; }`), tr);
+		// 미믹 테마는 규칙 앞에 설명 주석을 다는데, 주석 속 쉼표에서 선택자가 잘려 말풍선 규칙이 통째로 안 먹었음
+		const cm = mimicCssToChimaera(`/* ── 둥근: 찢긴 종이, 바랜 두루마리 ── */\n&.is-round .mimic-memo-bubble { border-radius: 0; }\n@media (min-width: 1px) { /* 테두리, 선 */ &.is-outline .mimic-memo-bubble::after { inset: 0; } }\n.mimic-memo-name, /* 이름, 날짜 */ .mimic-memo-date span { color: red; }\n[data-name="/* 이름, 그대로 */"] .mimic-memo-bubble { color: blue; }`) ?? "";
+		check("규칙 앞·선택자 사이 주석은 빼고 옮김 (주석 속 쉼표에서 안 잘림)",
+			cm.includes(`${mapSelector("&.is-round .mimic-memo-bubble")} { border-radius: 0; }`)
+			&& cm.includes(`${mapSelector("&.is-outline .mimic-memo-bubble::after")} { inset: 0; }`)
+			&& cm.includes(`${mapSelector(".mimic-memo-name")},\n${mapSelector(".mimic-memo-date span")} { color: red; }`)
+			&& cm.includes(`${mapSelector('[data-name="/* 이름, 그대로 */"] .mimic-memo-bubble')} { color: blue; }`), cm);
+		{
+			// 미믹 테마처럼 생긴 CSS 전체: 옮긴 선택자마다 짤 바탕은 한 번만, 주석 찌꺼기 없이
+			const theme = `&.mimic-block.is-dark .mimic-memo {\n  --mm-mine: #6d4b80; /* 내 말, 보라 */\n}\n/* 말풍선: 색 한 가지 */\n.mimic-memo-bubble { background-image: none; }\n\n/* ── 둥근(기본): 찢긴 종이 말풍선, 위아래가 찢긴 두루마리 ── */\n&.is-round .mimic-memo-bubble { border: 0 solid transparent; }\n&.is-round .mimic-memo-row.is-mine .mimic-memo-bubble { border-image-source: none; }\n/* ── 테두리: 찢긴 종이 테두리, 선으로 그린 두루마리 ── */\n&.is-outline .mimic-memo-bubble::after { content: ""; position: absolute; inset: 0; }\n/* ── 각진 네모: 안 찢어진 종이, 클립 ── */\n&.is-folded .mimic-memo-bubble { clip-path: none; }`;
+			const out = mimicCssToChimaera(theme) ?? "";
+			const sels = [...out.matchAll(/^([^{}]+)\{/gm)].flatMap((m) => m[1].split(",\n"));
+			const bad = sels.filter((x) => (x.match(/markdown-preview-view:has/g) ?? []).length !== 1 || x.includes("/*") || x.includes("*/"));
+			check("테마 CSS 전체: 선택자마다 짤 바탕 하나, 주석 없음", sels.length === 6 && !bad.length, bad.join("\n") || out);
+		}
+		check("말풍선은 미믹처럼 position: relative (테마의 ::after가 말풍선에 맞춰짐)", /\n\.chimaera-bubble \{[^}]*position: relative;/.test(fs.readFileSync(path.join(__dirname, "..", "styles.css"), "utf8")));
 		check("추가 CSS가 비면 빈 값", scopeChatCss("  ") === "" && scopeChatCss("/* 메모 */") === "");
 		check("괄호가 안 맞거나 @import가 있으면 안 씀", scopeChatCss("} body { color: red") === null && scopeChatCss(".a {") === null && scopeChatCss('@import url("x.css");') === null && scopeChatCss('.a::before { content: "}" }') !== null);
 		freshVault();

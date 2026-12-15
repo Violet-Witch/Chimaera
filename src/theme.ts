@@ -395,6 +395,25 @@ function mapNames(css: string): string {
 	return out;
 }
 
+/** 주석을 지움 (따옴표 안은 그대로) */
+function dropComments(s: string): string {
+	let out = "";
+	for (let i = 0; i < s.length; i++) {
+		const ch = s[i];
+		if (ch === '"' || ch === "'") {
+			const j = s.indexOf(ch, i + 1);
+			const end = j < 0 ? s.length - 1 : j;
+			out += s.slice(i, end + 1);
+			i = end;
+		} else if (ch === "/" && s[i + 1] === "*") {
+			const j = s.indexOf("*/", i + 2);
+			i = j < 0 ? s.length : j + 1;
+			out += " ";
+		} else out += ch;
+	}
+	return out;
+}
+
 /** 규칙 덩어리를 하나씩: [앞부분, 안쪽] (@media 등도 같은 꼴) */
 function rules(css: string): { pre: string; body: string }[] | null {
 	const out: { pre: string; body: string }[] = [];
@@ -437,7 +456,8 @@ function rules(css: string): { pre: string; body: string }[] | null {
 				j++;
 			}
 			if (depth !== 0) return null;
-			out.push({ pre: css.slice(start, i).trim(), body: css.slice(i + 1, j - 1) });
+			// 규칙 앞 주석(/* 둥근: 찢긴 종이, … */)은 선택자에서 뺌. 안 빼면 주석 속 쉼표에서 선택자가 잘려 규칙이 통째로 안 먹음
+			out.push({ pre: dropComments(css.slice(start, i)).trim(), body: css.slice(i + 1, j - 1) });
 			i = j;
 			start = j;
 			continue;
