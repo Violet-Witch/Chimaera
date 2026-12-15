@@ -1,0 +1,2936 @@
+"use strict";
+var __defProp = Object.defineProperty;
+var __getOwnPropDesc = Object.getOwnPropertyDescriptor;
+var __getOwnPropNames = Object.getOwnPropertyNames;
+var __hasOwnProp = Object.prototype.hasOwnProperty;
+var __export = (target, all) => {
+  for (var name in all)
+    __defProp(target, name, { get: all[name], enumerable: true });
+};
+var __copyProps = (to, from, except, desc) => {
+  if (from && typeof from === "object" || typeof from === "function") {
+    for (let key of __getOwnPropNames(from))
+      if (!__hasOwnProp.call(to, key) && key !== except)
+        __defProp(to, key, { get: () => from[key], enumerable: !(desc = __getOwnPropDesc(from, key)) || desc.enumerable });
+  }
+  return to;
+};
+var __toCommonJS = (mod) => __copyProps(__defProp({}, "__esModule", { value: true }), mod);
+
+// src/main.ts
+var main_exports = {};
+__export(main_exports, {
+  default: () => Chimaera
+});
+module.exports = __toCommonJS(main_exports);
+var import_obsidian3 = require("obsidian");
+
+// src/marks.ts
+var import_obsidian = require("obsidian");
+var P_COUNT = "chimaera-count";
+var P_DAYS = "chimaera-days";
+var P_LINKS = "chimaera-links";
+var P_INLINE = "chimaera-inline";
+var P_INDEX = "chimaera-index";
+function splitFrontmatter(text) {
+  if (text.startsWith("---\n") || text.startsWith("---\r\n")) {
+    const end = text.indexOf("\n---", 3);
+    if (end !== -1) {
+      const after = text.indexOf("\n", end + 4);
+      const cut = after === -1 ? text.length : after + 1;
+      return { fm: text.slice(0, cut), body: text.slice(cut) };
+    }
+  }
+  return { fm: "", body: text };
+}
+function innerLines(fm) {
+  const lines2 = fm.replace(/\r?\n$/, "").split(/\r?\n/);
+  return lines2.slice(1, -1);
+}
+function readProps(text) {
+  const { fm } = splitFrontmatter(text);
+  if (!fm) return {};
+  try {
+    const o = (0, import_obsidian.parseYaml)(innerLines(fm).join("\n"));
+    return o && typeof o === "object" && !Array.isArray(o) ? o : {};
+  } catch {
+    return {};
+  }
+}
+var asNumber = (v) => typeof v === "number" && Number.isFinite(v) ? v : null;
+var asList = (v) => Array.isArray(v) ? v.map((x) => String(x)) : null;
+var isKakaoFile = (text) => {
+  const p = readProps(text);
+  return asNumber(p[P_COUNT]) !== null || asList(p[P_DAYS]) !== null || /<!--chimaera-count:\d+-->/.test(text);
+};
+function setProps(text, changes) {
+  const { fm, body } = splitFrontmatter(text);
+  const eol = fm.includes("\r\n") ? "\r\n" : "\n";
+  const inner = fm ? innerLines(fm) : [];
+  const before = inner.join("\n");
+  let removed = false;
+  for (const [key, value] of Object.entries(changes)) {
+    const start = inner.findIndex((l) => l.startsWith(key + ":"));
+    if (start !== -1) {
+      let end = start + 1;
+      while (end < inner.length && /^(\s|-(\s|$))/.test(inner[end])) end++;
+      inner.splice(start, end - start);
+      removed = true;
+    }
+    if (value !== void 0) inner.push(`${key}: ${JSON.stringify(value)}`);
+  }
+  if (inner.join("\n") === before) return text;
+  if (inner.length === 0 && (removed || !fm)) return body;
+  return ["---", ...inner, "---"].join(eol) + eol + body;
+}
+var linksLine = (items) => items.map((i) => `[[${i}]]`).join(" ");
+var LINKS_ONLY = /^(?:\[\[[^\[\]]+\]\]\s*)+$/;
+var linkItems = (line) => [...line.matchAll(/\[\[([^\[\]]+)\]\]/g)].map((m) => m[1]);
+function findLinksLine(lines2, items) {
+  const want = linksLine(items);
+  for (let i = lines2.length - 1; i >= 0; i--) if (lines2[i].trim() === want) return i;
+  let last = lines2.length - 1;
+  while (last >= 0 && lines2[last].trim() === "") last--;
+  if (last >= 0 && LINKS_ONLY.test(lines2[last].trim()) && linkItems(lines2[last]).length === items.length) return last;
+  return -1;
+}
+function tailStart(lines2, props) {
+  const items = asList(props[P_LINKS]);
+  const i = items ? findLinksLine(lines2, items) : -1;
+  return i === -1 ? lines2.length : i;
+}
+var OLD_LINK_LINE = "<!--char-links-->";
+var OLD_INDEX = "<!--chimaera-index-->";
+var OLD_INLINE_RE = /^<!--chimaera-inline:(.*)-->$/;
+var OLD_COUNT_LINE_RE = /^<!--chimaera-count:(\d+)-->$/;
+var OLD_DAY_LABEL_RE = /^(\[(\d{2})\.(\d{1,2})\.(\d{1,2})\])\s*<!--chimaera-count:(\d+)-->\s*$/;
+var pad = (n) => String(n).padStart(2, "0");
+var hasOldMarks = (text) => text.includes("<!--chimaera-") || text.includes(OLD_LINK_LINE);
+function dropLine(lines2, i) {
+  lines2.splice(i, 1);
+  while (i > 0 && lines2[i - 1].trim() === "") lines2.splice(--i, 1);
+}
+function migrate(text) {
+  if (!hasOldMarks(text)) return text;
+  const { fm, body } = splitFrontmatter(text);
+  const props = readProps(text);
+  const lines2 = body.split("\n");
+  const changes = {};
+  const ix = lines2.findIndex((l) => l.trim() === OLD_INDEX);
+  if (ix !== -1) {
+    dropLine(lines2, ix);
+    changes[P_INDEX] = true;
+  }
+  const records = [];
+  for (let i = lines2.length - 1; i >= 0; i--) {
+    const m = OLD_INLINE_RE.exec(lines2[i].trim());
+    if (!m) continue;
+    try {
+      records.unshift(...JSON.parse(m[1]).map((r) => JSON.stringify(r)));
+    } catch {
+    }
+    dropLine(lines2, i);
+  }
+  if (records.length) changes[P_INLINE] = [...asList(props[P_INLINE]) ?? [], ...records];
+  for (let i = 0; i < lines2.length; i++) {
+    if (!lines2[i].includes(OLD_LINK_LINE)) continue;
+    lines2[i] = lines2[i].replace(OLD_LINK_LINE, "").replace(/\s+$/, "");
+    changes[P_LINKS] = linkItems(lines2[i]);
+  }
+  const days = /* @__PURE__ */ new Map();
+  for (const e of asList(props[P_DAYS]) ?? []) {
+    const [k, n] = e.split("=");
+    if (k && n !== void 0 && /^\d+$/.test(n)) days.set(k, +n);
+  }
+  let period = false;
+  for (let i = 0; i < lines2.length; i++) {
+    const m = OLD_DAY_LABEL_RE.exec(lines2[i]);
+    if (!m) continue;
+    lines2[i] = m[1];
+    days.set(`${2e3 + +m[2]}.${pad(+m[3])}.${pad(+m[4])}`, +m[5]);
+    period = true;
+  }
+  if (period) {
+    changes[P_DAYS] = [...days].sort(([a], [b]) => a.localeCompare(b)).map(([k, n]) => `${k}=${n}`);
+  } else {
+    const ci = lines2.findIndex((l) => OLD_COUNT_LINE_RE.test(l.trim()));
+    if (ci !== -1) {
+      changes[P_COUNT] = +OLD_COUNT_LINE_RE.exec(lines2[ci].trim())[1];
+      dropLine(lines2, ci);
+    }
+  }
+  if (Object.keys(changes).length === 0) return text;
+  let next = lines2.join("\n");
+  if (body.endsWith("\n") && !next.endsWith("\n")) next += "\n";
+  return setProps(fm + next, changes);
+}
+
+// src/kakao.ts
+var MONTHS = {
+  jan: 1,
+  feb: 2,
+  mar: 3,
+  apr: 4,
+  may: 5,
+  jun: 6,
+  jul: 7,
+  aug: 8,
+  sep: 9,
+  sept: 9,
+  oct: 10,
+  nov: 11,
+  dec: 12,
+  january: 1,
+  february: 2,
+  march: 3,
+  april: 4,
+  june: 6,
+  july: 7,
+  august: 8,
+  september: 9,
+  october: 10,
+  november: 11,
+  december: 12
+};
+var MONTH_NAMES = "(January|February|March|April|May|June|July|August|September|October|November|December|Jan|Feb|Mar|Apr|Jun|Jul|Aug|Sept|Sep|Oct|Nov|Dec)";
+var MOBILE_STAMP = {
+  "mobile-ko": /^(\d{4})년 (\d{1,2})월 (\d{1,2})일 (?:오전|오후) \d{1,2}:\d{2}/,
+  "mobile-ios": /^(\d{4})\. (\d{1,2})\. (\d{1,2})\. (?:오전|오후) \d{1,2}:\d{2}/,
+  "mobile-en": new RegExp(`^(\\d{1,2}) ${MONTH_NAMES} (\\d{4}) at \\d{1,2}:\\d{2} ?[ap]\\.?m\\.?`, "i")
+};
+var IOS_DAY_LINE = /^\d{4}년 \d{1,2}월 \d{1,2}일 \S+요일$/;
+function stampDate(fmt, m) {
+  if (fmt === "mobile-en") return [+m[3], MONTHS[m[2].toLowerCase()], +m[1]];
+  return [+m[1], +m[2], +m[3]];
+}
+var PC_SEPARATOR = {
+  "pc-ko": /^-+ (\d{4})년 (\d{1,2})월 (\d{1,2})일 \S+요일 -+$/,
+  "pc-en": new RegExp(`^-+ (?:\\S+, )?(\\d{1,2}) ${MONTH_NAMES} (\\d{4}) -+$`, "i")
+};
+var PC_MESSAGE = {
+  "pc-ko": /^\[(.+?)\] \[(?:오전|오후) \d{1,2}:\d{2}\] (.*)$/,
+  "pc-en": /^\[(.+?)\] \[\d{1,2}:\d{2}(?: ?[AaPp][Mm])?\] (.*)$/
+};
+var PC_SYSTEM_PATTERNS = [
+  /^(.+)님이 (.+)님을 초대했습니다\.$/,
+  /^(.+)님이 들어왔습니다\.$/,
+  /^(.+)님이 나갔습니다\.$/,
+  /^(.+)님을 내보냈습니다\.$/,
+  /^채팅방 관리자가 (.+)님을 내보냈습니다\.$/,
+  /^(.+)님이 방장이 되어 팀채팅을 시작했어요!$/,
+  /^방장이 (.+)님에서 (.+)님으로 변경되었습니다\.$/,
+  /^(.+) invited (.+)\.$/,
+  /^The host (.+) started the Team Chat\.$/
+];
+function isPcSystem(line, speakers) {
+  for (const re of PC_SYSTEM_PATTERNS) {
+    const m = re.exec(line);
+    if (!m) continue;
+    const names = m.slice(1).flatMap((g) => g.split(/님, |, | and /));
+    if (names.some((n) => speakers.has(n))) return true;
+  }
+  return false;
+}
+function detectFormat(head) {
+  const lines2 = head.replace(/^﻿/, "").replace(/\r\n?/g, "\n").split("\n").slice(0, 400);
+  const score = { "mobile-ko": 0, "mobile-ios": 0, "mobile-en": 0, "pc-ko": 0, "pc-en": 0 };
+  for (const l of lines2) {
+    for (const f of ["mobile-ko", "mobile-ios", "mobile-en"]) if (MOBILE_STAMP[f].test(l)) score[f]++;
+    for (const f of ["pc-ko", "pc-en"]) {
+      if (PC_SEPARATOR[f].test(l)) score[f] += 2;
+      if (PC_MESSAGE[f].test(l)) score[f]++;
+    }
+  }
+  let best = null;
+  for (const f of Object.keys(score)) if (score[f] > 0 && (!best || score[f] > score[best])) best = f;
+  return best;
+}
+function pcSpeaker(fmt, line) {
+  if (fmt !== "pc-ko" && fmt !== "pc-en") return null;
+  const m = PC_MESSAGE[fmt].exec(line);
+  return m ? m[1] : null;
+}
+var KakaoReader = class {
+  constructor(fmt, speakers = /* @__PURE__ */ new Set()) {
+    this.fmt = fmt;
+    this.speakers = speakers;
+    this.cur = null;
+    this.date = null;
+    this.started = false;
+    this.sawMessageToday = false;
+  }
+  /** 다 끝난 메시지가 있으면 돌려줌 */
+  feed(raw) {
+    const line = raw.replace(/\r$/, "");
+    if (this.fmt === "pc-ko" || this.fmt === "pc-en") return this.feedPc(line);
+    return this.feedMobile(line, this.fmt);
+  }
+  end() {
+    const done = this.cur;
+    this.cur = null;
+    if (done) done.content = done.content.replace(/\n+$/, "");
+    return done;
+  }
+  push(msg) {
+    const done = this.end();
+    this.cur = msg;
+    return done;
+  }
+  append(line) {
+    if (this.cur) this.cur.content += "\n" + line;
+  }
+  feedMobile(line, fmt) {
+    const m = MOBILE_STAMP[fmt].exec(line);
+    if (m) {
+      this.started = true;
+      const [y, mo, d] = stampDate(fmt, m);
+      const rest = line.slice(m[0].length);
+      const mm = /^, (.+?) : (.*)$/s.exec(rest);
+      if (mm) return this.push({ year: y, month: mo, day: d, sender: mm[1], content: mm[2] });
+      return this.end();
+    }
+    if (fmt === "mobile-ios" && IOS_DAY_LINE.test(line)) {
+      this.started = true;
+      return this.end();
+    }
+    if (this.started) this.append(line);
+    return null;
+  }
+  feedPc(line) {
+    const fmt = this.fmt;
+    const sep = PC_SEPARATOR[fmt].exec(line);
+    if (sep) {
+      this.date = fmt === "pc-en" ? [+sep[3], MONTHS[sep[2].toLowerCase()], +sep[1]] : [+sep[1], +sep[2], +sep[3]];
+      this.sawMessageToday = false;
+      return this.end();
+    }
+    if (!this.date) return null;
+    const m = PC_MESSAGE[fmt].exec(line);
+    if (m) {
+      this.sawMessageToday = true;
+      return this.push({ year: this.date[0], month: this.date[1], day: this.date[2], sender: m[1], content: m[2] });
+    }
+    if (isPcSystem(line, this.speakers)) return null;
+    if (!this.sawMessageToday) return null;
+    this.append(line);
+    return null;
+  }
+};
+var pad2 = (n) => String(n).padStart(2, "0");
+var dayKey = (y, m, d) => `${y}.${pad2(m)}.${pad2(d)}`;
+var monthKey = (y, m) => `${y}.${pad2(m)}`;
+var monthLabel = (y, m) => `[${String(y).slice(2)}.${pad2(m)}]`;
+var dayLabel = (y, m, d) => `[${String(y).slice(2)}.${pad2(m)}.${pad2(d)}]`;
+var DAY_LABEL_RE = /^\[(\d{2})\.(\d{1,2})\.(\d{1,2})\]\s*$/;
+var MONTH_LABEL_RE = /^\[(\d{2})\.(\d{1,2})\]\s*$/;
+var URL_RE = /https?:\/\/[^\s<>]+/g;
+var MD_SPECIAL = /[\\`*_~=%#\[\]<>|$^&]/g;
+var escapeInline = (s) => s.replace(MD_SPECIAL, "\\$&");
+function escapeSpan(s) {
+  let out = "";
+  let last = 0;
+  for (const m of s.matchAll(URL_RE)) {
+    out += escapeInline(s.slice(last, m.index)) + m[0];
+    last = m.index + m[0].length;
+  }
+  return out + escapeInline(s.slice(last));
+}
+function escapeLineStart(line) {
+  return line.replace(/^(\s*)([-+])/, "$1\\$2").replace(/^(\s*\d+)([.)])/, "$1\\$2");
+}
+function escapeMarkdown(text, atLineStart = true) {
+  return text.split("\n").map((l, i) => {
+    const e = escapeSpan(l);
+    return i > 0 || atLineStart ? escapeLineStart(e) : e;
+  }).join("\n");
+}
+function renderLines(msgs, opt) {
+  const out = [];
+  for (const msg of msgs) {
+    if (opt.speakers.size > 0 && !opt.speakers.has(msg.sender)) continue;
+    const name = opt.nameMap.get(msg.sender) ?? msg.sender;
+    out.push(
+      opt.showNames ? `${escapeMarkdown(name)}: ${escapeMarkdown(msg.content, false)}` : escapeMarkdown(msg.content)
+    );
+  }
+  return out;
+}
+function buildDayFile(b, opt) {
+  const lines2 = renderLines(b.msgs, opt);
+  if (lines2.length === 0) return null;
+  return setProps(lines2.join("\n") + "\n", { [P_COUNT]: b.msgs.length });
+}
+function mergeDayFile(cur, b, opt) {
+  const base = migrate(cur);
+  const moved = base === cur ? null : base;
+  const props = readProps(base);
+  const have = asNumber(props[P_COUNT]);
+  if (have === null || b.msgs.length <= have) return { text: moved, extended: false };
+  const { fm, body } = splitFrontmatter(base);
+  const lines2 = body.replace(/\s+$/, "").split("\n");
+  if (lines2.length === 1 && lines2[0] === "") lines2.pop();
+  lines2.splice(backOverBlank(lines2, tailStart(lines2, props)), 0, ...renderLines(b.msgs.slice(have), opt));
+  return { text: setProps(fm + lines2.join("\n") + "\n", { [P_COUNT]: b.msgs.length }), extended: true };
+}
+function scan(lines2, end, counts) {
+  const out = [];
+  for (let i = 0; i < end; i++) {
+    const d = DAY_LABEL_RE.exec(lines2[i]);
+    if (d) {
+      const key = dayKey(2e3 + +d[1], +d[2], +d[3]);
+      out.push({ kind: "day", key, line: i, count: counts.get(key) ?? null });
+      continue;
+    }
+    const m = MONTH_LABEL_RE.exec(lines2[i]);
+    if (m) out.push({ kind: "month", key: monthKey(2e3 + +m[1], +m[2]), line: i, count: null });
+  }
+  return out;
+}
+function backOverBlank(lines2, pos) {
+  while (pos > 0 && lines2[pos - 1].trim() === "") pos--;
+  return pos;
+}
+function dayBlockLines(b, opt) {
+  const lines2 = renderLines(b.msgs, opt);
+  if (lines2.length === 0) return null;
+  return [dayLabel(b.year, b.month, b.day), ...lines2];
+}
+function buildPeriodFile(blocks, opt, unit) {
+  return mergePeriodFile(null, blocks, opt, unit).text;
+}
+function mergePeriodFile(cur, blocks, opt, unit) {
+  const base = cur === null ? "" : migrate(cur);
+  const { fm, body } = splitFrontmatter(base);
+  const props = readProps(base);
+  const counts = /* @__PURE__ */ new Map();
+  for (const e of asList(props[P_DAYS]) ?? []) {
+    const [k, n] = e.split("=");
+    if (k && n !== void 0 && /^\d+$/.test(n)) counts.set(k, +n);
+  }
+  const lines2 = body.replace(/\s+$/, "").split("\n");
+  if (lines2.length === 1 && lines2[0] === "") lines2.pop();
+  let added = 0;
+  let extended = 0;
+  let skipped = 0;
+  for (const b of blocks) {
+    const end = tailStart(lines2, props);
+    const entries = scan(lines2, end, counts);
+    const nextLabelAfter = (line) => {
+      const e = entries.find((x) => x.line > line);
+      return e ? e.line : end;
+    };
+    const existing = entries.find((e) => e.kind === "day" && e.key === b.key);
+    if (existing) {
+      if (existing.count === null || b.msgs.length <= existing.count) {
+        skipped++;
+        continue;
+      }
+      const add = renderLines(b.msgs.slice(existing.count), opt);
+      const at = backOverBlank(lines2, nextLabelAfter(existing.line));
+      lines2.splice(at, 0, ...add);
+      counts.set(b.key, b.msgs.length);
+      extended++;
+      continue;
+    }
+    const chunk = dayBlockLines(b, opt);
+    if (!chunk) continue;
+    counts.set(b.key, b.msgs.length);
+    const mk = monthKey(b.year, b.month);
+    if (unit === "year") {
+      const monthEntry = entries.find((e) => e.kind === "month" && e.key === mk);
+      if (!monthEntry) {
+        const later = entries.find((e) => e.kind === "month" && e.key > mk);
+        const block = [monthLabel(b.year, b.month), ...chunk];
+        if (later) lines2.splice(later.line, 0, ...block, "");
+        else insertAtEnd(lines2, end, block);
+        added++;
+        continue;
+      }
+      const nextMonth = entries.find((e) => e.kind === "month" && e.line > monthEntry.line);
+      const monthEnd = nextMonth ? nextMonth.line : end;
+      const laterDay2 = entries.find(
+        (e) => e.kind === "day" && e.line > monthEntry.line && e.line < monthEnd && e.key > b.key
+      );
+      if (laterDay2) lines2.splice(laterDay2.line, 0, ...chunk, "");
+      else insertAtEnd(lines2, monthEnd, chunk);
+      added++;
+      continue;
+    }
+    const laterDay = entries.find((e) => e.kind === "day" && e.key > b.key);
+    if (laterDay) lines2.splice(laterDay.line, 0, ...chunk, "");
+    else insertAtEnd(lines2, end, chunk);
+    added++;
+  }
+  const bodyText = lines2.join("\n").replace(/\s+$/, "") + "\n";
+  if (bodyText.trim() === "") return { text: null, added, extended, skipped };
+  const days = [...counts].sort(([a], [b]) => a.localeCompare(b)).map(([k, n]) => `${k}=${n}`);
+  const text = setProps(fm + bodyText, { [P_DAYS]: days.length ? days : void 0 });
+  return { text: text === cur ? null : text, added, extended, skipped };
+}
+function insertAtEnd(lines2, pos, chunk) {
+  const at = backOverBlank(lines2, pos);
+  const lead = at > 0 ? [""] : [];
+  const trail = at < lines2.length && lines2[at].trim() !== "" ? [""] : [];
+  lines2.splice(at, 0, ...lead, ...chunk, ...trail);
+}
+
+// src/links.ts
+var linkTo = (l, r) => l === r.a || r.b ? `[[${l}]]` : `[[${l}|${r.a}]]`;
+var linkString = (r) => linkTo(r.l, r);
+var linkForms = (r) => [linkString(r), ...[...r.p ?? []].reverse().map((l) => linkTo(l, r))];
+function open(text) {
+  const base = migrate(text);
+  const props = readProps(base);
+  const { fm, body } = splitFrontmatter(base);
+  const records = [];
+  for (const r of asList(props[P_INLINE]) ?? []) {
+    try {
+      records.push(JSON.parse(r));
+    } catch {
+    }
+  }
+  let clean = body;
+  const items = asList(props[P_LINKS]);
+  if (items) {
+    const lines2 = body.split("\n");
+    const i = findLinksLine(lines2, items);
+    if (i !== -1) {
+      lines2.splice(i, 1);
+      clean = lines2.join("\n").replace(/\s+$/, "") + "\n";
+    }
+  }
+  return { fm, clean, records };
+}
+function close(fm, body, links, records) {
+  return setProps(fm + body, {
+    [P_LINKS]: links.length ? links : void 0,
+    [P_INLINE]: records.length ? records.map((r) => JSON.stringify(r)) : void 0
+  });
+}
+var overlaps = (ranges, s, e) => ranges.some(([a, b]) => s < b && e > a);
+function codeRanges(text) {
+  const out = [];
+  for (const m of text.matchAll(/(?<!\\)```[\s\S]*?(?<!\\)```|(?<!\\)`[^`\n]*(?<!\\)`/g)) out.push([m.index, m.index + m[0].length]);
+  return out;
+}
+function linkRanges(text) {
+  const out = [];
+  for (const m of text.matchAll(/\[\[[^\]]*\]\]|\[[^\]]*\]\([^)]*\)/g)) out.push([m.index, m.index + m[0].length]);
+  return out;
+}
+function claimAll(text, chars, blocked) {
+  const pairs = [];
+  for (const c of chars) for (const t of c.terms) if (t) pairs.push({ term: t, char: c });
+  pairs.sort((a, b) => b.term.length - a.term.length);
+  const taken = [...blocked];
+  const claims = [];
+  for (const { term, char } of pairs) {
+    let from = 0;
+    while (true) {
+      const pos = text.indexOf(term, from);
+      if (pos === -1) break;
+      const end = pos + term.length;
+      if (!overlaps(taken, pos, end)) {
+        taken.push([pos, end]);
+        claims.push({ start: pos, end, term, char });
+      }
+      from = pos + 1;
+    }
+  }
+  return claims.sort((a, b) => a.start - b.start);
+}
+function applyBottom(text, chars) {
+  const { fm, clean: stripped, records } = open(text);
+  const clean = records.length ? removeRecords(stripped, records).text : stripped;
+  const claims = claimAll(clean, chars, codeRanges(clean));
+  const mentioned = [...new Map(claims.map((c) => [c.char.path, c.char])).values()].sort(
+    (a, b) => a.name.localeCompare(b.name, "ko")
+  );
+  let next;
+  if (mentioned.length === 0) {
+    next = close(fm, clean, [], []);
+  } else {
+    const links = mentioned.map((c) => c.linkText === c.name ? c.name : `${c.linkText}|${c.name}`);
+    next = close(fm, clean.replace(/\s+$/, "") + "\n\n" + linksLine(links) + "\n", links, []);
+  }
+  return next === text ? null : next;
+}
+function applyInline(text, chars, resolve) {
+  const { fm, clean, records: old } = open(text);
+  const linked = /* @__PURE__ */ new Set();
+  for (const m of clean.matchAll(/\[\[([^\]|#]+)(?:#[^\]|]*)?(?:\|[^\]]*)?\]\]/g)) {
+    const dest = resolve(m[1].trim());
+    if (dest) linked.add(dest);
+  }
+  const blocked = [...codeRanges(clean), ...linkRanges(clean)];
+  const claims = claimAll(clean, chars, blocked);
+  const firstOf = /* @__PURE__ */ new Map();
+  for (const c of claims) {
+    if (linked.has(c.char.path)) continue;
+    if (!firstOf.has(c.char.path)) firstOf.set(c.char.path, c);
+  }
+  const picks = [...firstOf.values()].sort((a, b) => b.start - a.start);
+  let out = clean;
+  const added = [];
+  for (const c of picks) {
+    const rec = { l: c.char.linkText, a: c.term };
+    out = out.slice(0, c.start) + linkString(rec) + out.slice(c.end);
+    added.push(rec);
+  }
+  const next = close(fm, out, [], [...old, ...added.reverse()]);
+  return next === text ? null : next;
+}
+function removeRecords(text, records) {
+  let out = text;
+  let left = 0;
+  for (const r of records) {
+    const link = linkForms(r).find((f) => out.includes(f));
+    if (link === void 0) {
+      left++;
+      continue;
+    }
+    const pos = out.indexOf(link);
+    out = out.slice(0, pos) + r.a + out.slice(pos + link.length);
+  }
+  return { text: out, left };
+}
+function removeAll(text, extra = []) {
+  const { fm, clean, records } = open(text);
+  const r = removeRecords(clean, [...records, ...extra]);
+  const next = close(fm, r.text, [], []);
+  return { text: next === text ? null : next, left: r.left };
+}
+function renameInRecords(text, oldLinks, newLink) {
+  const base = migrate(text);
+  const props = readProps(base);
+  let changed = false;
+  const records = (asList(props[P_INLINE]) ?? []).map((raw) => {
+    try {
+      const r = JSON.parse(raw);
+      if (oldLinks.includes(r.l) && r.l !== newLink) {
+        if (r.l === r.a) r.b = 1;
+        r.p = [...r.p ?? [], r.l];
+        r.l = newLink;
+        changed = true;
+      }
+      return JSON.stringify(r);
+    } catch {
+      return raw;
+    }
+  });
+  const links = (asList(props[P_LINKS]) ?? []).map((item) => {
+    const bar = item.indexOf("|");
+    const target = bar === -1 ? item : item.slice(0, bar);
+    if (!oldLinks.includes(target) || target === newLink) return item;
+    changed = true;
+    return bar === -1 ? newLink : newLink + item.slice(bar);
+  });
+  if (!changed) return null;
+  return setProps(base, {
+    [P_LINKS]: links.length ? links : void 0,
+    [P_INLINE]: records.length ? records : void 0
+  });
+}
+var hasOurMarks = (text) => hasOldMarks(text) || text.includes(P_LINKS + ":") || text.includes(P_INLINE + ":");
+
+// src/folders.ts
+function folderIn(path, selected, deep, off) {
+  if (selected.includes(path)) return true;
+  if (off.includes(path)) return false;
+  return inheritedFrom(path, deep, off) !== void 0;
+}
+function inheritedFrom(path, deep, off) {
+  let p = path;
+  while (p.includes("/")) {
+    p = p.slice(0, p.lastIndexOf("/"));
+    if (deep.includes(p)) return p;
+    if (off.includes(p)) return void 0;
+  }
+  return void 0;
+}
+var under = (p, folder) => p.startsWith(folder + "/");
+function checkFolder(path, hasKids, cur) {
+  let { selected, deep } = cur;
+  const off = cur.off.filter((x) => x !== path && !under(x, path));
+  if (inheritedFrom(path, deep, off) === void 0) {
+    if (!selected.includes(path)) selected = [...selected, path];
+    if (hasKids && !deep.includes(path)) deep = [...deep, path];
+  }
+  return { selected, deep, off };
+}
+function uncheckFolder(path, cur) {
+  const out = (x) => x !== path && !under(x, path);
+  const selected = cur.selected.filter(out);
+  const deep = cur.deep.filter(out);
+  let off = cur.off.filter(out);
+  if (inheritedFrom(path, deep, off) !== void 0) off = [...off, path];
+  return { selected, deep, off };
+}
+function setDeep(path, on, cur) {
+  if (!on) return { ...cur, deep: cur.deep.filter((x) => x !== path) };
+  return {
+    selected: cur.selected,
+    deep: cur.deep.includes(path) ? cur.deep : [...cur.deep, path],
+    off: cur.off.filter((x) => !under(x, path))
+  };
+}
+
+// src/chat.ts
+var DAY_LABEL = /^\[(\d{2})\.(\d{1,2})\.(\d{1,2})\]\s*(?:<!--chimaera-count:\d+-->)?\s*$/;
+var MONTH_LABEL = /^\[(\d{2})\.(\d{1,2})\]\s*$/;
+var LINKS_ONLY2 = /^(?:\[\[[^\[\]]+\]\]\s*)+$/;
+var OLD_COMMENT = /^<!--chimaera-[^>]*-->$|^<!--char-links-->$/;
+var NAME_LINE = /^(.+?): (.*)$|^(.+?):$/;
+var pad3 = (n) => String(n).padStart(2, "0");
+function unescapeMd(s) {
+  return s.replace(/\\([\\`*_~=%#\[\]<>|$^&+\-.)])/g, "$1");
+}
+function linkDisplay(s) {
+  return s.replace(
+    /\[\[([^\[\]|]+)(?:\|([^\[\]]*))?\]\]/g,
+    (_m, target, alias) => alias !== void 0 ? alias : target.replace(/^.*\//, "").replace(/#.*$/, "")
+  );
+}
+var visible = (s) => linkDisplay(unescapeMd(s));
+function namePrefix(line) {
+  const m = NAME_LINE.exec(line);
+  if (!m) return null;
+  const raw = m[1] ?? m[3];
+  if (/^\s/.test(raw) || raw.length > 60) return null;
+  return { raw, rest: m[2] ?? "" };
+}
+function countNames(lines2) {
+  const out = /* @__PURE__ */ new Map();
+  for (const l of lines2) {
+    const p = namePrefix(l);
+    if (p) {
+      const n = visible(p.raw);
+      out.set(n, (out.get(n) ?? 0) + 1);
+    }
+  }
+  return out;
+}
+function parseChat(lines2, known = /* @__PURE__ */ new Set(), names = /* @__PURE__ */ new Set()) {
+  const counts = countNames(lines2);
+  const out = [];
+  let speaker = null;
+  let label = null;
+  let inMessage = false;
+  let block = "unknown";
+  for (const raw of lines2) {
+    const line = raw.replace(/\r$/, "");
+    const base = { speaker: null, text: "", nameLen: 0, date: label };
+    if (line.trim() === "") {
+      out.push({ ...base, kind: "blank" });
+      continue;
+    }
+    const d = DAY_LABEL.exec(line);
+    if (d) {
+      label = `${2e3 + +d[1]}.${pad3(+d[2])}.${pad3(+d[3])}`;
+      inMessage = false;
+      speaker = null;
+      block = "unknown";
+      out.push({ ...base, kind: "day", date: label, text: label });
+      continue;
+    }
+    const mo = MONTH_LABEL.exec(line);
+    if (mo) {
+      inMessage = false;
+      speaker = null;
+      block = "unknown";
+      out.push({ ...base, kind: "month", text: `${2e3 + +mo[1]}.${pad3(+mo[2])}` });
+      continue;
+    }
+    if (LINKS_ONLY2.test(line.trim()) || OLD_COMMENT.test(line.trim())) {
+      inMessage = false;
+      out.push({ ...base, kind: "links", text: visible(line) });
+      continue;
+    }
+    if (block === "nameless") {
+      out.push({ ...base, kind: "plain", text: visible(line) });
+      continue;
+    }
+    const p = namePrefix(line);
+    const name = p ? visible(p.raw) : "";
+    const isName = names.size > 0 ? names.has(name) : block === "unknown" || known.size === 0 || known.has(name) || (counts.get(name) ?? 0) >= 2;
+    if (p && isName) {
+      block = "named";
+      speaker = name;
+      inMessage = true;
+      out.push({ ...base, kind: "start", speaker: name, text: visible(p.rest), nameLen: name.length + 2 });
+      continue;
+    }
+    if (block === "unknown") {
+      block = "nameless";
+      out.push({ ...base, kind: "plain", text: visible(line) });
+      continue;
+    }
+    if (inMessage) out.push({ ...base, kind: "cont", speaker, text: visible(line) });
+    else out.push({ ...base, kind: "plain", text: visible(line) });
+  }
+  return out;
+}
+function titleDate(basename) {
+  const m = /^(\d{2}|\d{4})\.(\d{1,2})\.(\d{1,2})$/.exec(basename.trim());
+  if (!m) return null;
+  const y = m[1].length === 2 ? 2e3 + +m[1] : +m[1];
+  const mo = +m[2];
+  const d = +m[3];
+  if (mo < 1 || mo > 12 || d < 1 || d > 31) return null;
+  return `${y}.${pad3(mo)}.${pad3(d)}`;
+}
+function stampDate2(ms) {
+  const t = new Date(ms);
+  return `${t.getFullYear()}.${pad3(t.getMonth() + 1)}.${pad3(t.getDate())}`;
+}
+var inputDate = (v) => v.replace(/-/g, ".");
+
+// src/bubbles.ts
+var cache = /* @__PURE__ */ new Map();
+function isKakao(ctx, text) {
+  const fm = ctx.frontmatter;
+  if (fm && (typeof fm[P_COUNT] === "number" || Array.isArray(fm[P_DAYS]))) return true;
+  return /<!--chimaera-count:\d+-->/.test(text);
+}
+function parsedFor(ctx, text, opt) {
+  const key = `${opt.known.size}:${[...opt.names].join("|")}:${text}`;
+  const hit = cache.get(ctx.docId);
+  if (hit && hit.key === key) return hit.chat;
+  const lines2 = text.split("\n");
+  if (lines2[0]?.replace(/\r$/, "") === "---") {
+    const end = lines2.findIndex((l, i) => i > 0 && l.replace(/\r$/, "") === "---");
+    if (end > 0) for (let i = 0; i <= end; i++) lines2[i] = "";
+  }
+  const chat = parseChat(lines2, opt.known, opt.names);
+  if (cache.size > 30) cache.clear();
+  cache.set(ctx.docId, { key, chat });
+  return chat;
+}
+function prevSpeaker(chat, i) {
+  for (let j = i - 1; j >= 0; j--) {
+    const c = chat[j];
+    if (c.kind === "start") return c.speaker;
+    if (c.kind === "day" || c.kind === "month" || c.kind === "plain" || c.kind === "links") return null;
+  }
+  return null;
+}
+function msgStart(chat, i) {
+  for (let j = i; j >= 0; j--) {
+    const k = chat[j].kind;
+    if (k === "start") return j;
+    if (k !== "cont" && k !== "blank") return i;
+  }
+  return i;
+}
+function continuesAfter(chat, i) {
+  for (let j = i + 1; j < chat.length; j++) {
+    const k = chat[j].kind;
+    if (k === "blank") continue;
+    return k === "cont";
+  }
+  return false;
+}
+function splitByBr(p) {
+  const groups = [[]];
+  for (const n of Array.from(p.childNodes)) {
+    if (n.nodeName === "BR") groups.push([]);
+    else groups[groups.length - 1].push(n);
+  }
+  for (const g of groups) {
+    const first = g[0];
+    if (first && first.nodeType === Node.TEXT_NODE) first.textContent = (first.textContent ?? "").replace(/^\n/, "");
+  }
+  return groups;
+}
+function dropLeading(nodes, n) {
+  const out = [];
+  let left = n;
+  for (const node of nodes) {
+    if (left <= 0) {
+      out.push(node);
+      continue;
+    }
+    const len = (node.textContent ?? "").length;
+    if (len <= left) {
+      left -= len;
+      continue;
+    }
+    if (node.nodeType === Node.TEXT_NODE) {
+      node.textContent = (node.textContent ?? "").slice(left);
+      left = 0;
+      out.push(node);
+      continue;
+    }
+    const kids = dropLeading(Array.from(node.childNodes), left);
+    node.replaceChildren(...kids);
+    left = 0;
+    out.push(node);
+  }
+  return out;
+}
+function textOn(hex) {
+  const m = /^#?([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec(hex.trim());
+  if (!m) return "";
+  const [r, g, b] = [m[1], m[2], m[3]].map((x) => parseInt(x, 16) / 255);
+  const lum = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  return lum > 0.55 ? "#1e1e1e" : "#ffffff";
+}
+function bubbleProcessor(getOpt) {
+  return (el, ctx) => {
+    const opt = getOpt();
+    if (!opt || !opt.inScope(ctx.sourcePath)) return;
+    const p = el.querySelector(":scope > p");
+    if (!p) return;
+    const info = ctx.getSectionInfo(el);
+    if (!info) return;
+    if (!isKakao(ctx, info.text)) return;
+    const chat = parsedFor(ctx, info.text, opt);
+    const count = info.lineEnd - info.lineStart + 1;
+    const section = chat.slice(info.lineStart, info.lineStart + count);
+    if (!section.some((c) => c.kind === "start" || c.kind === "cont")) return;
+    const groups = splitByBr(p);
+    const plainText = groups.length !== count;
+    const box = createDiv({ cls: "chimaera-chat" });
+    if (opt.mineColor) {
+      box.style.setProperty("--chimaera-mine-bg", opt.mineColor);
+      box.style.setProperty("--chimaera-mine-fg", textOn(opt.mineColor));
+    }
+    if (opt.otherColor) {
+      box.style.setProperty("--chimaera-other-bg", opt.otherColor);
+      box.style.setProperty("--chimaera-other-fg", textOn(opt.otherColor));
+    }
+    let bubble = null;
+    for (let k = 0; k < count; k++) {
+      const i = info.lineStart + k;
+      const c = chat[i];
+      if (!c) continue;
+      let nodes = plainText ? [document.createTextNode(c.text)] : groups[k] ?? [];
+      if (c.kind === "day" || c.kind === "month") {
+        bubble = null;
+        box.createDiv({ cls: `chimaera-chat-${c.kind}`, text: c.text, attr: { "data-line": String(i) } });
+        continue;
+      }
+      if (c.kind === "plain" || c.kind === "links" || c.kind === "blank") {
+        bubble = null;
+        const d = box.createDiv({ cls: "chimaera-chat-plain", attr: { "data-line": String(i) } });
+        d.append(...nodes);
+        continue;
+      }
+      if (c.kind === "start" && !plainText) nodes = dropLeading(nodes, c.nameLen);
+      const span = createSpan({ cls: "chimaera-line", attr: { "data-line": String(i) } });
+      span.append(...nodes);
+      if (c.kind === "cont" && bubble) {
+        bubble.append(createEl("br"), span);
+        continue;
+      }
+      const mine = !!opt.myName && c.speaker === opt.myName;
+      const row = box.createDiv({ cls: `chimaera-msg ${mine ? "is-mine" : "is-other"}` });
+      if (!mine && c.kind === "start" && c.speaker && prevSpeaker(chat, i) !== c.speaker) row.createDiv({ cls: "chimaera-msg-name", text: c.speaker });
+      else row.addClass("is-follow");
+      if (c.kind === "cont") row.addClass("is-joined", "is-join-top");
+      bubble = row.createDiv({ cls: "chimaera-bubble", attr: { "data-msg": String(msgStart(chat, i)) } });
+      bubble.append(span);
+    }
+    const last = box.lastElementChild;
+    if (last?.hasClass("chimaera-msg") && continuesAfter(chat, info.lineEnd)) {
+      last.addClass("is-joined", "is-join-bottom");
+      box.addClass("is-continued");
+    }
+    p.replaceWith(box);
+  };
+}
+
+// src/search.ts
+var norm = (s) => s.toLowerCase().replace(/\s+/g, "");
+function tokens(q) {
+  return [...new Set(q.trim().split(/\s+/).map(norm).filter((t) => t))];
+}
+function tokenRegex(toks) {
+  if (!toks.length) return null;
+  const esc = (c) => c.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const parts = [...toks].sort((a, b) => b.length - a.length).map((t) => [...t].map(esc).join("\\s*"));
+  return new RegExp(parts.join("|"), "gi");
+}
+var ChatIndex = class {
+  /** names: 설정의 '이름' 목록 (비면 키메라가 판단) */
+  constructor(app, names = () => /* @__PURE__ */ new Set()) {
+    this.app = app;
+    this.names = names;
+    this.files = /* @__PURE__ */ new Map();
+    this.knownSet = /* @__PURE__ */ new Set();
+    this.knownList = [];
+    this.knownVer = 0;
+    this.knownDirty = true;
+    this.loading = null;
+    this.namesSig = "";
+    this.candList = [];
+  }
+  /** 카톡 노트에서 줄 맨 앞 "…: "로 나온 말 전부와 나온 횟수 (많이 나온 순). 설정의 이름 고르기용 */
+  get candidates() {
+    return this.candList;
+  }
+  /** 키메라 카톡 노트인지 (읽어 둔 것 기준, 옛 주석 표시 포함). 아직 안 읽었으면 null */
+  isKakao(path) {
+    return this.files.get(path)?.kakao ?? null;
+  }
+  forget(path) {
+    const c = this.files.get(path);
+    this.files.delete(path);
+    if (!c || c.kakao) this.knownDirty = true;
+  }
+  /** 화자로 볼 이름들 */
+  get known() {
+    return this.knownSet;
+  }
+  /** 화자 목록 (많이 나온 순) */
+  get speakers() {
+    return this.knownList;
+  }
+  /** 바뀐 파일 다시 읽기 */
+  load() {
+    if (!this.loading) this.loading = this.doLoad().finally(() => this.loading = null);
+    return this.loading;
+  }
+  async doLoad() {
+    const live = /* @__PURE__ */ new Set();
+    let n = 0;
+    for (const f of this.app.vault.getMarkdownFiles()) {
+      live.add(f.path);
+      const c = this.files.get(f.path);
+      const mtime = f.stat?.mtime ?? 0;
+      if (c && c.mtime === mtime) continue;
+      const text = await this.app.vault.cachedRead(f);
+      const kakao = isKakaoFile(text);
+      if (kakao || c?.kakao) this.knownDirty = true;
+      this.files.set(f.path, { mtime, text, kakao, norm: norm(visible(text)) });
+      if (++n % 200 === 0) await new Promise((r) => setTimeout(r, 0));
+    }
+    for (const p of [...this.files.keys()]) if (!live.has(p)) this.forget(p);
+    const names = this.names();
+    const sig = [...names].join("|");
+    if (sig !== this.namesSig) {
+      this.namesSig = sig;
+      this.knownDirty = true;
+    }
+    if (this.knownDirty) {
+      const total = /* @__PURE__ */ new Map();
+      for (const c of this.files.values()) {
+        if (!c.kakao) continue;
+        for (const [k, v] of countNames(splitFrontmatter(c.text).body.split("\n"))) total.set(k, (total.get(k) ?? 0) + v);
+      }
+      this.candList = [...total].sort((a, b) => b[1] - a[1]);
+      this.knownList = names.size ? [...names].sort((a, b) => (total.get(b) ?? 0) - (total.get(a) ?? 0)) : this.candList.filter(([, v]) => v >= 2).map(([k]) => k);
+      this.knownSet = new Set(this.knownList);
+      this.knownVer++;
+      this.knownDirty = false;
+    }
+  }
+  unitsOf(f, c) {
+    if (c.units && c.unitsKnown === this.knownVer) return c.units;
+    c.units = buildUnits(f, c.text, c.kakao, this.knownSet, this.names());
+    c.unitsKnown = this.knownVer;
+    return c.units;
+  }
+  async search(q) {
+    await this.load();
+    const toks = tokens(q.text);
+    if (!toks.length) return [];
+    const out = [];
+    for (const f of this.app.vault.getMarkdownFiles()) {
+      if (!q.inScope(f)) continue;
+      const c = this.files.get(f.path);
+      if (!c || !c.kakao && !q.others) continue;
+      if (!toks.every((t) => c.norm.includes(t))) continue;
+      for (const u of this.unitsOf(f, c)) {
+        if (q.speaker !== "" && u.speaker !== q.speaker) continue;
+        if (q.from && u.date < q.from) continue;
+        if (q.to && u.date > q.to) continue;
+        if (!toks.every((t) => u.norm.includes(t))) continue;
+        const at = u.lines.find((l) => toks.some((t) => norm(l.text).includes(t)))?.line ?? u.start;
+        out.push({ ...u, path: f.path, basename: f.basename, line: at });
+      }
+    }
+    return out.sort((a, b) => a.date !== b.date ? a.date < b.date ? 1 : -1 : b.ts - a.ts || (a.path === b.path ? b.line - a.line : a.path < b.path ? 1 : -1));
+  }
+};
+function buildUnits(f, text, kakao, known, names = /* @__PURE__ */ new Set()) {
+  const { fm, body } = splitFrontmatter(text);
+  const offset = fm ? fm.split("\n").length - 1 : 0;
+  const lines2 = body.split("\n");
+  const ctime = f.stat?.ctime ?? 0;
+  const fileDate = titleDate(f.basename) ?? stampDate2(ctime);
+  const out = [];
+  const unit = (start, ls, speaker, date, ts) => {
+    const t = ls.map((l) => l.text).join("\n");
+    return { start, lines: ls, speaker, text: t, norm: norm(t), date, ts };
+  };
+  if (!kakao) {
+    lines2.forEach((l, i) => {
+      const t = l.replace(/\r$/, "");
+      if (t.trim()) out.push(unit(offset + i, [{ line: offset + i, text: t }], null, fileDate, ctime));
+    });
+    return out;
+  }
+  let cur = null;
+  const flush = () => {
+    if (cur) out.push(unit(cur.start, cur.ls, cur.speaker, cur.date, 0));
+    cur = null;
+  };
+  parseChat(lines2, known, names).forEach((c, i) => {
+    const line = offset + i;
+    if (c.kind === "start") {
+      flush();
+      cur = { start: line, ls: [{ line, text: c.text }], speaker: c.speaker, date: c.date ?? fileDate };
+    } else if (c.kind === "cont" && cur) {
+      cur.ls.push({ line, text: c.text });
+    } else if (c.kind === "blank") {
+    } else {
+      flush();
+      if (c.kind === "plain" || c.kind === "cont") out.push(unit(line, [{ line, text: c.text }], null, c.date ?? fileDate, 0));
+    }
+  });
+  flush();
+  return out;
+}
+
+// src/searchView.ts
+var import_obsidian2 = require("obsidian");
+var SEARCH_VIEW = "chimaera-search";
+var PAGE = 200;
+var ChimaeraSearchView = class extends import_obsidian2.ItemView {
+  constructor(leaf, plugin) {
+    super(leaf);
+    this.plugin = plugin;
+    this.st = { query: "", speaker: "", others: false, from: "", to: "", open: false, scroll: 0, shown: PAGE };
+    this.hits = [];
+    this.needle = "";
+    this.expanded = /* @__PURE__ */ new Set();
+    this.timer = 0;
+    this.saveTimer = 0;
+    this.runId = 0;
+    this.ready = false;
+  }
+  getViewType() {
+    return SEARCH_VIEW;
+  }
+  getDisplayText() {
+    return "\uD0A4\uBA54\uB77C \uAC80\uC0C9";
+  }
+  getIcon() {
+    return "search";
+  }
+  getState() {
+    return { ...super.getState(), ...this.st };
+  }
+  async setState(state, result) {
+    const s = state ?? {};
+    const next = { ...this.st };
+    if (typeof s.query === "string") next.query = s.query;
+    if (typeof s.speaker === "string") next.speaker = s.speaker;
+    if (typeof s.others === "boolean") next.others = s.others;
+    if (next.speaker === "\0none") {
+      next.speaker = "";
+      next.others = true;
+    }
+    if (typeof s.from === "string") next.from = s.from;
+    if (typeof s.to === "string") next.to = s.to;
+    if (typeof s.open === "boolean") next.open = s.open;
+    if (typeof s.scroll === "number") next.scroll = s.scroll;
+    if (typeof s.shown === "number") next.shown = s.shown;
+    this.st = next;
+    if (this.ready) {
+      this.syncInputs();
+      await this.run(true);
+    }
+    await super.setState(state, result);
+  }
+  focusInput() {
+    window.setTimeout(() => this.inputEl?.focus(), 50);
+  }
+  async onOpen() {
+    const root = this.contentEl;
+    root.empty();
+    root.addClass("chimaera-search-view");
+    const top = root.createDiv({ cls: "chimaera-sv-top" });
+    this.inputEl = top.createEl("input", { type: "search", cls: "chimaera-sv-input", attr: { placeholder: "\uCC3E\uC744 \uB9D0" } });
+    this.inputEl.addEventListener("input", () => {
+      this.st.query = this.inputEl.value;
+      window.clearTimeout(this.timer);
+      this.timer = window.setTimeout(() => this.run(false), 400);
+    });
+    this.inputEl.addEventListener("keydown", (e) => {
+      if (e.key === "Enter") {
+        window.clearTimeout(this.timer);
+        this.run(false);
+      }
+    });
+    this.condEl = top.createEl("details", { cls: "chimaera-sv-cond" });
+    this.summaryEl = this.condEl.createEl("summary");
+    this.condEl.addEventListener("toggle", () => {
+      this.st.open = this.condEl.open;
+      this.app.workspace.requestSaveLayout();
+    });
+    const body = this.condEl.createDiv({ cls: "chimaera-sv-cond-body" });
+    body.createDiv({ cls: "chimaera-sv-label", text: "\uD3F4\uB354 (\uC548 \uACE0\uB974\uBA74 \uBCFC\uD2B8 \uC804\uCCB4)" });
+    const s = this.plugin.settings;
+    this.plugin.folderTree(body, this.expanded, {
+      selected: s.searchFolders,
+      deep: s.searchDeep,
+      off: s.searchOff,
+      onChange: async (sel, deep, off) => {
+        s.searchFolders = sel;
+        s.searchDeep = deep;
+        s.searchOff = off;
+        await this.plugin.saveSettings();
+        this.run(false);
+      }
+    });
+    body.createDiv({ cls: "chimaera-sv-label", text: "\uD654\uC790" });
+    this.speakerEl = body.createEl("select", { cls: "dropdown chimaera-sv-speaker" });
+    this.speakerEl.addEventListener("change", () => {
+      this.st.speaker = this.speakerEl.value;
+      this.run(false);
+    });
+    const othersLabel = body.createEl("label", { cls: "chimaera-sv-others" });
+    this.othersEl = othersLabel.createEl("input", { type: "checkbox" });
+    othersLabel.createSpan({ text: "\uD0A4\uBA54\uB77C\uAC00 \uC4F0\uC9C0 \uC54A\uC740 \uAE00\uB3C4 \uCC3E\uAE30" });
+    this.othersEl.addEventListener("change", () => {
+      this.st.others = this.othersEl.checked;
+      this.run(false);
+    });
+    body.createDiv({ cls: "chimaera-sv-label", text: "\uAE30\uAC04" });
+    const dates = body.createDiv({ cls: "chimaera-sv-dates" });
+    this.fromEl = dates.createEl("input", { type: "date" });
+    dates.createSpan({ text: "~" });
+    this.toEl = dates.createEl("input", { type: "date" });
+    const clear = dates.createEl("button", { text: "\uBE44\uC6B0\uAE30", cls: "chimaera-sv-clear" });
+    this.fromEl.addEventListener("change", () => {
+      this.st.from = this.fromEl.value;
+      this.run(false);
+    });
+    this.toEl.addEventListener("change", () => {
+      this.st.to = this.toEl.value;
+      this.run(false);
+    });
+    clear.addEventListener("click", () => {
+      this.st.from = "";
+      this.st.to = "";
+      this.syncInputs();
+      this.run(false);
+    });
+    this.countEl = root.createDiv({ cls: "chimaera-sv-count" });
+    this.listEl = root.createDiv({ cls: "chimaera-sv-list" });
+    root.addEventListener("scroll", () => {
+      if (!this.ready) return;
+      this.st.scroll = root.scrollTop;
+      window.clearTimeout(this.saveTimer);
+      this.saveTimer = window.setTimeout(() => this.app.workspace.requestSaveLayout(), 500);
+    });
+    this.fillSpeakers();
+    this.syncInputs();
+    await this.plugin.chatIndex.load();
+    this.fillSpeakers();
+    this.ready = true;
+    await this.run(true);
+  }
+  /** 노트가 바뀌었을 때 화자 목록 다시 (검색은 사용자가 다시 할 때만) */
+  fillSpeakers() {
+    const sel = this.speakerEl;
+    sel.empty();
+    sel.createEl("option", { value: "", text: "\uC804\uCCB4" });
+    const names = this.plugin.chatIndex.speakers;
+    for (const n of names) sel.createEl("option", { value: n, text: n });
+    if (this.st.speaker && !names.includes(this.st.speaker))
+      sel.createEl("option", { value: this.st.speaker, text: this.st.speaker });
+    sel.value = this.st.speaker;
+  }
+  syncInputs() {
+    this.inputEl.value = this.st.query;
+    this.condEl.open = this.st.open;
+    this.speakerEl.value = this.st.speaker;
+    this.othersEl.checked = this.st.others;
+    this.fromEl.value = this.st.from;
+    this.toEl.value = this.st.to;
+    this.updateSummary();
+  }
+  updateSummary() {
+    const s = this.plugin.settings;
+    const parts = [];
+    const nf = (/* @__PURE__ */ new Set([...s.searchFolders, ...s.searchDeep])).size;
+    parts.push(nf ? `\uD3F4\uB354 ${nf}\uAC1C` : "\uBCFC\uD2B8 \uC804\uCCB4");
+    parts.push(this.st.speaker === "" ? "\uD654\uC790 \uC804\uCCB4" : this.st.speaker);
+    if (this.st.others) parts.push("\uB2E4\uB978 \uAE00\uB3C4");
+    if (this.st.from || this.st.to) parts.push(`${inputDate(this.st.from) || "\uCC98\uC74C"} ~ ${inputDate(this.st.to) || "\uB05D"}`);
+    this.summaryEl.setText("\uC870\uAC74: " + parts.join(" \xB7 "));
+  }
+  /** restore: 저장해 둔 스크롤·보인 개수를 되살림 */
+  async run(restore) {
+    const id = ++this.runId;
+    this.updateSummary();
+    this.app.workspace.requestSaveLayout();
+    const q = this.st.query.trim();
+    if (!q) {
+      this.hits = [];
+      this.countEl.setText("");
+      this.listEl.empty();
+      return;
+    }
+    const hits = await this.plugin.chatIndex.search({
+      text: q,
+      speaker: this.st.speaker,
+      others: this.st.others,
+      from: inputDate(this.st.from),
+      to: inputDate(this.st.to),
+      inScope: (f) => this.plugin.inSearchScope(f)
+    });
+    if (id !== this.runId) return;
+    this.hits = hits;
+    this.needle = q;
+    if (!restore) {
+      this.st.shown = PAGE;
+      this.st.scroll = 0;
+    }
+    this.render();
+    this.contentEl.scrollTop = restore ? this.st.scroll : 0;
+  }
+  render() {
+    this.listEl.empty();
+    this.countEl.setText(this.hits.length ? `${this.hits.length}\uAC1C` : "\uCC3E\uC740 \uB9D0\uC774 \uC5C6\uC2B5\uB2C8\uB2E4.");
+    const shown = Math.min(this.st.shown, this.hits.length);
+    for (let i = 0; i < shown; i++) this.item(this.hits[i]);
+    if (shown < this.hits.length) {
+      const more = this.listEl.createEl("button", { cls: "chimaera-sv-more", text: `\uB354 \uBCF4\uAE30 (${this.hits.length - shown}\uAC1C \uB0A8\uC74C)` });
+      more.addEventListener("click", () => {
+        const top = this.contentEl.scrollTop;
+        this.st.shown += PAGE;
+        this.render();
+        this.contentEl.scrollTop = top;
+      });
+    }
+  }
+  item(h) {
+    const el = this.listEl.createDiv({ cls: "chimaera-sv-item" });
+    const meta = el.createDiv({ cls: "chimaera-sv-meta" });
+    meta.createSpan({ cls: "chimaera-sv-who", text: h.speaker ?? "\uD654\uC790 \uC5C6\uC74C" });
+    meta.createSpan({ cls: "chimaera-sv-date", text: h.date });
+    meta.createSpan({ cls: "chimaera-sv-file", text: h.basename, attr: { title: h.path } });
+    highlight(el.createDiv({ cls: "chimaera-sv-preview" }), h.text.replace(/\n+/g, " "), this.needle);
+    el.addEventListener("click", () => this.plugin.jumpTo(h, this.needle));
+  }
+  async onClose() {
+    this.contentEl.empty();
+  }
+};
+function highlight(el, text, query) {
+  const re = tokenRegex(tokens(query));
+  const first = re ? text.search(re) : -1;
+  const start = first > 40 ? first - 30 : 0;
+  const shown = text.slice(start, start + 300);
+  if (start > 0) el.appendText("\u2026");
+  let at = 0;
+  if (re) {
+    re.lastIndex = 0;
+    for (const m of shown.matchAll(re)) {
+      if (!m[0]) continue;
+      el.appendText(shown.slice(at, m.index));
+      el.createEl("mark", { text: m[0] });
+      at = m.index + m[0].length;
+    }
+  }
+  el.appendText(shown.slice(at));
+  if (start + 300 < text.length) el.appendText("\u2026");
+}
+
+// src/main.ts
+var DEFAULTS = {
+  linkEnabled: true,
+  linkSourceFolders: [],
+  linkSourceDeep: [],
+  linkTargetFolders: [],
+  linkTargetDeep: [],
+  linkSourceOff: [],
+  linkTargetOff: [],
+  linkAliasProperty: "aliases",
+  linkTitleExcludes: [],
+  linkMode: "bottom",
+  inlineLog: {},
+  linkRenames: [],
+  linkCheckFolders: [],
+  linkCheckDeep: [],
+  linkCheckOff: [],
+  indexFolders: [],
+  indexDeep: [],
+  indexOff: [],
+  kakaoEnabled: true,
+  kakaoOutputFolder: "",
+  kakaoUnit: "day",
+  kakaoFolderName: "\uCE74\uD1A1",
+  kakaoDateFolders: true,
+  kakaoShowNames: true,
+  kakaoNameMap: "",
+  kakaoSpeakers: "",
+  kakaoConflict: "skip",
+  kakaoFrom: "",
+  kakaoTo: "",
+  kakaoDelFolders: [],
+  kakaoDelDeep: [],
+  kakaoDelOff: [],
+  bubbleEnabled: true,
+  bubbleFolders: [],
+  bubbleDeep: [],
+  bubbleOff: [],
+  settingsTab: "link",
+  bubbleMyName: "",
+  bubbleMineColor: "",
+  bubbleOtherColor: "",
+  bubbleOpenReading: false,
+  chatNames: [],
+  searchFolders: [],
+  searchDeep: [],
+  searchOff: []
+};
+var ICON_ID = "chimaera-apple";
+var ICON_SVG = `<g transform="scale(4.1667)" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><g class="apple"> <path d="M7.2 10.4C5.6 11.4 5 13 5 15c0 .9.15 1.7.4 2.4"/> <path d="M8.3 21.1c1.2.5 2.6.3 3.7-.2 1.1.5 2.5.7 3.7.2 1.9-.9 3.3-3.3 3.3-6.1 0-2-.6-3.6-2.2-4.6"/> <path d="M9.6 13.3v.9M14.4 13.3v.9"/> </g> <g class="hat"> <path d="M8.2 9.2 11 3.8c.9-1.7 3.2-2.3 4.9-.8"/> <path d="M12.8 4.6 16 9.2"/> <path d="M3 10.2c2.5-1.6 15.5-1.6 18 0-2.5 1.2-15.5 1.2-18 0z"/> </g> <g class="bone" fill="currentColor" stroke="none"> <rect x="9.2" y="17.3" width="5.6" height="1.5" rx=".4"/> <circle cx="9.2" cy="17.25" r=".95"/><circle cx="9.2" cy="18.85" r=".95"/> <circle cx="14.8" cy="17.25" r=".95"/><circle cx="14.8" cy="18.85" r=".95"/> </g> <g class="cream"> <path d="M7.4 18.9c.8.5.9 1.6.3 2.2-.3 1.2-1.7 1.6-2.6 1-1 .3-1.9-.6-1.5-1.6-.4-.9.4-1.8 1.3-1.6.6-.8 1.8-.7 2.5 0z" fill="currentColor" stroke-width="1"/> <path d="M4.2 22.2v.9" stroke-width="1.2"/> </g></g>`;
+var say = (msg, ms = 6e3) => new import_obsidian3.Notice(msg, ms);
+var warn = (msg) => new import_obsidian3.Notice(msg, 9e3);
+var UNKNOWN_FORMAT = "\uD0A4\uBA54\uB77C\uAC00 \uC77D\uC744 \uC218 \uC788\uB294 \uC5B8\uC5B4\uAC00 \uC544\uB2D9\uB2C8\uB2E4. (\uCE74\uD1A1 \uD30C\uC77C\uC774 \uB9DE\uB294\uB370\uB3C4 \uC774 \uC54C\uB9BC\uC774 \uB72C\uB2E4\uBA74 \uD30C\uC77C \uC55E \uC5F4 \uC904\uC744 \uAC1C\uBC1C\uC790\uC5D0\uAC8C \uBCF4\uB0B4 \uC8FC\uC2ED\uC2DC\uC624)";
+var nameWarning = (bad) => `\uD0A4\uBA54\uB77C\uAC00 \uADF8 \uC774\uB984\uC73C\uB85C\uB294 \uB465\uC9C0\uB97C \uC9C0\uC744 \uC218 \uC5C6\uC2B5\uB2C8\uB2E4. (\uD3F4\uB354 \uC774\uB984\uC5D0 \uC4F8 \uC218 \uC5C6\uB294 \uBB38\uC790: ${bad.join(" ")})`;
+var BIG_FILE = 50 * 1024 * 1024;
+var sleep = (ms) => new Promise((r) => window.setTimeout(r, ms));
+async function* fileLines(file) {
+  const reader = file.stream().getReader();
+  const decoder = new TextDecoder("utf-8");
+  let buf = "";
+  let first = true;
+  while (true) {
+    const { value, done } = await reader.read();
+    buf += decoder.decode(value ?? new Uint8Array(), { stream: !done });
+    if (first) {
+      buf = buf.replace(/^\uFEFF/, "");
+      first = false;
+    }
+    let i;
+    while ((i = buf.indexOf("\n")) !== -1) {
+      yield buf.slice(0, i).replace(/\r$/, "");
+      buf = buf.slice(i + 1);
+    }
+    if (buf.length > 1e6) {
+      yield buf;
+      buf = "";
+    }
+    if (done) break;
+  }
+  if (buf) yield buf.replace(/\r$/, "");
+}
+async function* textLines(text) {
+  for (const l of text.split("\n")) yield l.replace(/\r$/, "");
+}
+function confirmBig(app, file) {
+  return new Promise((resolve) => {
+    const m = new import_obsidian3.Modal(app);
+    let answered = false;
+    m.titleEl.setText("\uD0A4\uBA54\uB77C\uAC00 \uBC30\uD0C8\uC774 \uB0A0 \uC218\uB3C4 \uC788\uC2B5\uB2C8\uB2E4");
+    m.contentEl.createEl("p", { text: `\uD30C\uC77C\uC774 ${(file.size / 1024 / 1024).toFixed(1)}MB\uB85C \uAF64 \uD07D\uB2C8\uB2E4. \uADF8\uB798\uB3C4 \uBA39\uC774\uC2DC\uACA0\uC2B5\uB2C8\uAE4C?` });
+    new import_obsidian3.Setting(m.contentEl).addButton((b) => b.setButtonText("\uADF8\uB9CC\uB450\uAE30").onClick(() => {
+      answered = true;
+      m.close();
+      resolve(false);
+    })).addButton((b) => b.setButtonText("\uBA39\uC774\uAE30").setCta().onClick(() => {
+      answered = true;
+      m.close();
+      resolve(true);
+    }));
+    m.onClose = () => {
+      if (!answered) resolve(false);
+    };
+    m.open();
+  });
+}
+function confirmDelete(app, n) {
+  return new Promise((resolve) => {
+    const m = new import_obsidian3.Modal(app);
+    let answered = false;
+    m.titleEl.setText("\uD0A4\uBA54\uB77C\uAC00 \uCE74\uD1A1\uC744 \uD1A0\uD574 \uB0C5\uB2C8\uB2E4");
+    m.contentEl.createEl("p", { text: `\uD0A4\uBA54\uB77C\uAC00 \uB9CC\uB4E0 \uCE74\uD1A1 \uD30C\uC77C ${n}\uAC1C\uB97C \uD734\uC9C0\uD1B5\uC73C\uB85C \uBCF4\uB0C5\uB2C8\uB2E4. \uC704\uD0A4\uB9C1\uD06C\uB97C \uAC78\uC5B4 \uB454 \uD30C\uC77C\uB3C4 \uAC19\uC774 \uC9C0\uC6CC\uC9D1\uB2C8\uB2E4.` });
+    new import_obsidian3.Setting(m.contentEl).addButton((b) => b.setButtonText("\uADF8\uB9CC\uB450\uAE30").onClick(() => {
+      answered = true;
+      m.close();
+      resolve(false);
+    })).addButton((b) => b.setButtonText("\uC9C0\uC6B0\uAE30").setWarning().onClick(() => {
+      answered = true;
+      m.close();
+      resolve(true);
+    }));
+    m.onClose = () => {
+      if (!answered) resolve(false);
+    };
+    m.open();
+  });
+}
+var OLD_INDEX_MARKER = "<!--chimaera-index-->";
+var lines = (s) => s.split("\n").map((l) => l.trim()).filter((l) => l.length > 0);
+var Chimaera = class _Chimaera extends import_obsidian3.Plugin {
+  constructor() {
+    super(...arguments);
+    this.readingDone = /* @__PURE__ */ new WeakMap();
+  }
+  /** 카톡이 실제로 저장될 폴더 */
+  kakaoBase() {
+    const name = this.settings.kakaoFolderName.trim();
+    const parent = this.settings.kakaoOutputFolder;
+    return (0, import_obsidian3.normalizePath)([parent, name].filter((x) => x).join("/")).replace(/^\/$/, "");
+  }
+  /** 폴더 이름에 쓸 수 없는 문자 (모든 기기 공통 + 윈도우) */
+  static badNameChars(name) {
+    const bad = /* @__PURE__ */ new Set();
+    for (const ch of name) if ('[]#^|*"\\/<>:?'.includes(ch)) bad.add(ch);
+    if (name.trim().startsWith(".")) bad.add("\uB9E8 \uC55E\uC758 .");
+    return [...bad];
+  }
+  async onload() {
+    const saved = await this.loadData() ?? {};
+    if (typeof saved.linkSourceFolders === "string") saved.linkSourceFolders = lines(saved.linkSourceFolders);
+    if (typeof saved.linkTitleExcludes === "string") saved.linkTitleExcludes = [];
+    if (!saved.linkSourceDeep && Array.isArray(saved.linkSourceFolders)) saved.linkSourceDeep = [...saved.linkSourceFolders];
+    if (!saved.linkTargetFolders && saved.linkTargetFolder) {
+      saved.linkTargetFolders = [saved.linkTargetFolder];
+      saved.linkTargetDeep = [saved.linkTargetFolder];
+    }
+    delete saved.linkTargetFolder;
+    delete saved.bubbleNotNames;
+    delete saved.indexEnabled;
+    this.settings = Object.assign({}, DEFAULTS, saved);
+    this.settingTab = new ChimaeraSettingTab(this.app, this);
+    this.addSettingTab(this.settingTab);
+    const folderChanged = () => this.settingTab?.refresh();
+    this.registerEvent(this.app.vault.on("create", (f) => {
+      if (f instanceof import_obsidian3.TFolder) folderChanged();
+    }));
+    this.registerEvent(this.app.vault.on("delete", (f) => {
+      if (f instanceof import_obsidian3.TFolder) folderChanged();
+    }));
+    (0, import_obsidian3.addIcon)(ICON_ID, ICON_SVG);
+    this.addRibbonIcon(ICON_ID, "\uD0A4\uBA54\uB77C", () => new ChimaeraModal(this.app, this).open());
+    this.registerEvent(
+      this.app.workspace.on("file-menu", (menu, file) => {
+        if (!(file instanceof import_obsidian3.TFolder)) return;
+        menu.addItem(
+          (item) => item.setTitle("\uC774 \uD3F4\uB354\uC5D0 \uC778\uB371\uC2A4 \uB9CC\uB4E4\uAE30").setIcon("list").onClick(() => this.runIndex([file.path]))
+        );
+        menu.addItem(
+          (item) => item.setTitle("\uC774 \uD3F4\uB354 \uC778\uB371\uC2A4 \uC9C0\uC6B0\uAE30").setIcon("trash").onClick(() => this.removeIndex([file.path]))
+        );
+      })
+    );
+    this.registerEvent(
+      this.app.vault.on("rename", async (file, oldPath) => {
+        const s = this.settings;
+        const log = s.inlineLog;
+        let dirty = false;
+        if (log[oldPath]) {
+          log[file.path] = log[oldPath];
+          delete log[oldPath];
+          dirty = true;
+        }
+        if (file instanceof import_obsidian3.TFolder) {
+          const move = (p) => p === oldPath ? file.path : p.startsWith(oldPath + "/") ? file.path + p.slice(oldPath.length) : p;
+          s.linkSourceFolders = s.linkSourceFolders.map(move);
+          s.indexFolders = s.indexFolders.map(move);
+          s.indexDeep = s.indexDeep.map(move);
+          s.linkTitleExcludes = s.linkTitleExcludes.map(move);
+          s.linkTargetFolders = s.linkTargetFolders.map(move);
+          s.linkSourceDeep = s.linkSourceDeep.map(move);
+          s.linkTargetDeep = s.linkTargetDeep.map(move);
+          s.linkSourceOff = s.linkSourceOff.map(move);
+          s.linkTargetOff = s.linkTargetOff.map(move);
+          s.indexOff = s.indexOff.map(move);
+          s.linkCheckFolders = s.linkCheckFolders.map(move);
+          s.linkCheckDeep = s.linkCheckDeep.map(move);
+          s.linkCheckOff = s.linkCheckOff.map(move);
+          s.kakaoDelFolders = s.kakaoDelFolders.map(move);
+          s.kakaoDelDeep = s.kakaoDelDeep.map(move);
+          s.kakaoDelOff = s.kakaoDelOff.map(move);
+          s.searchFolders = s.searchFolders.map(move);
+          s.searchDeep = s.searchDeep.map(move);
+          s.searchOff = s.searchOff.map(move);
+          s.bubbleFolders = s.bubbleFolders.map(move);
+          s.bubbleDeep = s.bubbleDeep.map(move);
+          s.bubbleOff = s.bubbleOff.map(move);
+          s.kakaoOutputFolder = move(s.kakaoOutputFolder);
+          for (const r of s.linkRenames) r.path = move(r.path);
+          for (const k of Object.keys(log)) {
+            const nk = move(k);
+            if (nk !== k) {
+              log[nk] = log[k];
+              delete log[k];
+            }
+          }
+          dirty = true;
+          this.settingTab?.refresh();
+        }
+        if (file instanceof import_obsidian3.TFile && file.extension === "md") {
+          const i = s.linkTitleExcludes.indexOf(oldPath);
+          if (i !== -1) {
+            s.linkTitleExcludes[i] = file.path;
+            dirty = true;
+          }
+          const prev = s.linkRenames.find((r) => r.path === oldPath);
+          if (prev) {
+            prev.path = file.path;
+            dirty = true;
+          }
+          if (this.inEffective(file, s.linkSourceFolders, s.linkSourceDeep, s.linkSourceOff)) {
+            const oldBase = oldPath.replace(/^.*\//, "").replace(/\.md$/, "");
+            const oldLinks = [oldBase, oldPath.replace(/\.md$/, "")];
+            if (prev) prev.from.push(...oldLinks.filter((l) => !prev.from.includes(l)));
+            else s.linkRenames.push({ from: oldLinks, path: file.path });
+            dirty = true;
+          }
+        }
+        if (dirty) await this.saveSettings();
+      })
+    );
+    this.addCommand({ id: "open-panel", name: "\uD0A4\uBA54\uB77C \uC5F4\uAE30", callback: () => new ChimaeraModal(this.app, this).open() });
+    this.addCommand({ id: "link-characters", name: "\uBC31\uB9C1\uD06C \uAC78\uAE30", callback: () => this.runLinks() });
+    this.addCommand({ id: "unlink-characters", name: "\uBC31\uB9C1\uD06C \uC9C0\uC6B0\uAE30", callback: () => this.removeLinks() });
+    this.addCommand({ id: "make-index", name: "\uC778\uB371\uC2A4 \uB9CC\uB4E4\uAE30", callback: () => this.runIndex() });
+    this.addCommand({ id: "remove-index", name: "\uC778\uB371\uC2A4 \uC9C0\uC6B0\uAE30", callback: () => this.removeIndex() });
+    this.addCommand({ id: "import-kakao", name: "\uCE74\uD1A1 \uD30C\uC77C \uAC00\uC838\uC624\uAE30", callback: () => this.pickKakaoFile() });
+    this.addCommand({ id: "open-search", name: "\uD0A4\uBA54\uB77C \uAC80\uC0C9", callback: () => this.openSearch() });
+    this.chatIndex = new ChatIndex(this.app, () => new Set(this.settings.chatNames));
+    this.registerView(SEARCH_VIEW, (leaf) => new ChimaeraSearchView(leaf, this));
+    this.registerMarkdownPostProcessor(bubbleProcessor(() => this.bubbleOptions()));
+    const forget = (f) => {
+      if (f instanceof import_obsidian3.TFile) this.chatIndex.forget(f.path);
+    };
+    this.registerEvent(this.app.vault.on("modify", forget));
+    this.registerEvent(this.app.vault.on("delete", forget));
+    this.registerEvent(this.app.vault.on("rename", (f, old) => {
+      this.chatIndex.forget(old);
+      forget(f);
+    }));
+    this.registerEvent(this.app.workspace.on("file-open", (f) => this.openReadingIfKakao(f)));
+    this.app.workspace.onLayoutReady?.(() => {
+      this.chatIndex.load().then(() => this.rerenderPreviews());
+    });
+  }
+  bubbleOptions() {
+    const s = this.settings;
+    if (!s.bubbleEnabled) return null;
+    return {
+      myName: s.bubbleMyName,
+      mineColor: s.bubbleMineColor,
+      otherColor: s.bubbleOtherColor,
+      known: this.chatIndex.known,
+      names: new Set(s.chatNames),
+      inScope: (path) => this.inBubbleScope(path)
+    };
+  }
+  /** 말풍선을 보여 줄 폴더 안인지 (아무 폴더도 안 고르면 키메라 카톡 노트 전부) */
+  inBubbleScope(path) {
+    const s = this.settings;
+    if (!s.bubbleFolders.length && !s.bubbleDeep.length) return true;
+    const i = path.lastIndexOf("/");
+    return folderIn(i === -1 ? "/" : path.slice(0, i), s.bubbleFolders, s.bubbleDeep, s.bubbleOff);
+  }
+  /** 읽기 모드 화면을 새로 그림 (말풍선 설정이 바뀌었을 때) */
+  rerenderPreviews() {
+    for (const leaf of this.app.workspace.getLeavesOfType("markdown")) {
+      const v = leaf.view;
+      if (v instanceof import_obsidian3.MarkdownView) v.previewMode?.rerender(true);
+    }
+  }
+  /** 키메라 카톡 노트인지 (옵시디언이 읽어 둔 속성, 없으면 검색 색인의 판정 = 1.0.0 옛 주석 표시도 포함) */
+  isKakaoNote(f) {
+    const fm = this.app.metadataCache.getFileCache(f)?.frontmatter;
+    if (fm && (typeof fm["chimaera-count"] === "number" || Array.isArray(fm["chimaera-days"]))) return true;
+    return this.chatIndex.isKakao(f.path) === true;
+  }
+  /** 카톡 노트를 열면 읽기 모드로. 같은 탭에서 같은 노트로 돌아올 때는 사용자가 고른 모드 그대로 */
+  openReadingIfKakao(f) {
+    if (!f || !this.settings.bubbleOpenReading) return;
+    const view = this.app.workspace.getActiveViewOfType(import_obsidian3.MarkdownView);
+    if (!view || view.file !== f) return;
+    const leaf = view.leaf;
+    if (this.readingDone.get(leaf) === f.path) return;
+    this.readingDone.set(leaf, f.path);
+    if (!this.isKakaoNote(f) || !this.inBubbleScope(f.path) || view.getMode() === "preview") return;
+    const st = leaf.getViewState();
+    leaf.setViewState({ ...st, state: { ...st.state, mode: "preview" } });
+  }
+  async openSearch() {
+    const ws = this.app.workspace;
+    let leaf = ws.getLeavesOfType(SEARCH_VIEW)[0];
+    if (!leaf) {
+      leaf = ws.getRightLeaf(false) ?? ws.getLeaf("split");
+      await leaf.setViewState({ type: SEARCH_VIEW, active: true });
+    }
+    ws.revealLeaf(leaf);
+    leaf.view.focusInput?.();
+  }
+  /** 검색 결과 줄로 데려가기. 이미 열린 탭이 있으면 그 탭, 없으면 가운데 최근 탭 */
+  async jumpTo(hit, query) {
+    const ws = this.app.workspace;
+    const file = this.app.vault.getAbstractFileByPath(hit.path);
+    if (!(file instanceof import_obsidian3.TFile)) return;
+    let leaf = ws.getLeavesOfType("markdown").find((l) => l.view.file?.path === hit.path && l.getRoot() === ws.rootSplit);
+    const reuse = !!leaf;
+    if (!leaf) {
+      const recent = ws.getMostRecentLeaf(ws.rootSplit);
+      leaf = recent && !recent.getViewState().pinned ? recent : ws.getLeaf("tab");
+      const reading = this.settings.bubbleOpenReading && this.isKakaoNote(file) && this.inBubbleScope(file.path);
+      if (reading) this.readingDone.set(leaf, file.path);
+      await leaf.openFile(file, { active: true, state: reading ? { mode: "preview" } : void 0 });
+    }
+    ws.setActiveLeaf(leaf, { focus: true });
+    if (reuse) ws.revealLeaf(leaf);
+    const view = leaf.view;
+    if (!(view instanceof import_obsidian3.MarkdownView)) return;
+    const line = hit.line;
+    if (view.getMode() === "source") {
+      const ed = view.editor;
+      const text = ed.getLine(line) ?? "";
+      const re = tokenRegex(tokens(query));
+      const m = re ? re.exec(text) : null;
+      const from = { line, ch: m ? m.index : 0 };
+      const to = { line, ch: m ? m.index + m[0].length : text.length };
+      ed.setSelection(from, to);
+      ed.scrollIntoView({ from, to }, true);
+      return;
+    }
+    view.setEphemeralState({ line });
+    const flash = (tries) => {
+      const root = view.previewMode.containerEl;
+      const el = root.querySelector(`[data-line="${line}"]`);
+      if (!el) {
+        if (tries > 0) window.setTimeout(() => flash(tries - 1), 120);
+        return;
+      }
+      el.scrollIntoView({ block: "center" });
+      const pieces = Array.from(root.querySelectorAll(`.chimaera-bubble[data-msg="${hit.start}"]`));
+      const targets = pieces.length ? pieces : [el.closest(".chimaera-bubble") ?? el];
+      for (const t of targets) {
+        t.removeClass("chimaera-flash");
+        void t.offsetWidth;
+        t.addClass("chimaera-flash");
+        window.setTimeout(() => t.removeClass("chimaera-flash"), 1600);
+      }
+    };
+    window.setTimeout(() => flash(10), 60);
+  }
+  /** 검색 범위에 드는 파일인지 (아무 폴더도 안 고르면 볼트 전체) */
+  inSearchScope(f) {
+    const s = this.settings;
+    if (!s.searchFolders.length && !s.searchDeep.length) return true;
+    return folderIn(f.parent?.path ?? "", s.searchFolders, s.searchDeep, s.searchOff);
+  }
+  folderTree(parent, expanded, opt) {
+    return new FolderTree(this.app, parent, expanded, opt);
+  }
+  async saveSettings() {
+    await this.saveData(this.settings);
+  }
+  openSettings() {
+    const setting = this.app.setting;
+    setting?.open();
+    setting?.openTabById(this.manifest.id);
+  }
+  closeSettings() {
+    this.app.setting?.close();
+  }
+  allFolders() {
+    return this.app.vault.getAllLoadedFiles().filter((f) => f instanceof import_obsidian3.TFolder && f.path !== "/" && !f.path.split("/").some((p) => p.startsWith("."))).map((f) => f.path).sort((a, b) => a.localeCompare(b, "ko", { numeric: true }));
+  }
+  /** 헷갈림 없이 그 파일을 가리키는 링크 글자 (옵시디언 설정 따름) */
+  linkTextFor(file, sourcePath = "") {
+    return this.app.metadataCache.fileToLinktext(file, sourcePath, true);
+  }
+  // ── 공통 ───────────────────────────────────────────
+  /** 체크한 폴더 + 하위까지 켠 폴더의 안쪽 폴더들 - 뺀 폴더 (실제로 있는 것만). 규칙은 folders.ts */
+  effectiveFolders(selected, deep, off) {
+    return new Set(this.allFolders().filter((f) => folderIn(f, selected, deep, off)));
+  }
+  inEffective(file, selected, deep, off) {
+    return folderIn(file.parent?.path ?? "", selected, deep, off);
+  }
+  /** 고른 폴더들 안의 노트 (하위는 하위까지 켠 경우만) */
+  notesIn(selected, deep, off) {
+    const set = this.effectiveFolders(selected, deep, off);
+    return this.app.vault.getMarkdownFiles().filter((f) => set.has(f.parent?.path ?? ""));
+  }
+  async ensureFolder(path) {
+    if (path === "") return;
+    let cur = "";
+    for (const p of path.split("/")) {
+      cur = cur ? `${cur}/${p}` : p;
+      if (!this.app.vault.getAbstractFileByPath(cur)) await this.app.vault.createFolder(cur);
+    }
+  }
+  async writeFile(path, content) {
+    const existing = this.app.vault.getAbstractFileByPath(path);
+    if (existing instanceof import_obsidian3.TFile) await this.app.vault.modify(existing, content);
+    else await this.app.vault.create(path, content);
+  }
+  // ── 1. 백링크 ──────────────────────────────────────
+  /** 고른 인물 폴더 안 인물 파일들 (대상 폴더 안 파일은 제외) */
+  characterFiles() {
+    const s = this.settings;
+    const targets = this.effectiveFolders(s.linkTargetFolders, s.linkTargetDeep, s.linkTargetOff);
+    return this.notesIn(s.linkSourceFolders, s.linkSourceDeep, s.linkSourceOff).filter((f) => !targets.has(f.parent?.path ?? "")).sort((a, b) => a.path.localeCompare(b.path, "ko", { numeric: true }));
+  }
+  collectCharacters() {
+    const excludes = new Set(this.settings.linkTitleExcludes);
+    const prop = this.settings.linkAliasProperty.trim();
+    const chars = [];
+    for (const file of this.characterFiles()) {
+      const terms = [];
+      if (!excludes.has(file.path)) terms.push(file.basename);
+      const fm = this.app.metadataCache.getFileCache(file)?.frontmatter;
+      const raw = prop ? fm?.[prop] : void 0;
+      const aliases = Array.isArray(raw) ? raw : typeof raw === "string" ? raw.split(",") : [];
+      for (const a of aliases) {
+        const t = String(a).trim();
+        if (t && !terms.includes(t)) terms.push(t);
+      }
+      if (terms.length > 0) chars.push({ path: file.path, linkText: this.linkTextFor(file), name: file.basename, terms });
+    }
+    return chars;
+  }
+  async runLinks() {
+    const s = this.settings;
+    if (s.linkSourceFolders.length + s.linkSourceDeep.length === 0 || s.linkTargetFolders.length + s.linkTargetDeep.length === 0) {
+      warn("\uD0A4\uBA54\uB77C\uB294 \uB2F9\uC2E0\uC744 \uC8FD\uC77C \uAC83\uC785\uB2C8\uB2E4. (\uB9C1\uD06C\uD560 \uB178\uD2B8/\uAE00 \uD3F4\uB354 \uBBF8\uC9C0\uC815)");
+      this.openSettings();
+      return;
+    }
+    const targetNotes = this.notesIn(s.linkTargetFolders, s.linkTargetDeep, s.linkTargetOff);
+    if (this.effectiveFolders(s.linkTargetFolders, s.linkTargetDeep, s.linkTargetOff).size === 0) {
+      warn(`\uD0A4\uBA54\uB77C\uAC00 \uB300\uC0C1 \uD3F4\uB354\uB97C \uCC3E\uC9C0 \uBABB\uD588\uC2B5\uB2C8\uB2E4. (\uB9C1\uD06C\uB97C \uB2EC \uAE00 \uD3F4\uB354: ${[...s.linkTargetFolders, ...s.linkTargetDeep].join(", ")})`);
+      return;
+    }
+    await this.applyRenames();
+    const chars = this.collectCharacters();
+    let changed = 0;
+    for (const file of targetNotes) {
+      const resolve = (lt) => this.app.metadataCache.getFirstLinkpathDest(lt, file.path)?.path ?? null;
+      const legacy = s.inlineLog[file.path];
+      let did = false;
+      await this.app.vault.process(file, (data) => {
+        let base = data;
+        if (legacy) base = removeAll(base, legacy).text ?? base;
+        const next = (s.linkMode === "inline" ? applyInline(base, chars, resolve) : applyBottom(base, chars)) ?? base;
+        if (next === data) return data;
+        did = true;
+        return next;
+      });
+      if (legacy) delete s.inlineLog[file.path];
+      if (did) changed++;
+    }
+    await this.saveSettings();
+    say(
+      changed ? `\uD0A4\uBA54\uB77C\uAC00 \uAE00 ${changed}\uAC1C\uC5D0 \uBC1C\uC790\uAD6D\uC744 \uB0A8\uACBC\uC2B5\uB2C8\uB2E4. (\uB178\uD2B8 ${chars.length}\uAC1C \uAE30\uC900, \uB9C1\uD06C \uAC74 \uAE00 ${changed}\uAC1C)` : "\uD0A4\uBA54\uB77C\uAC00 \uB0A8\uAE38 \uBC1C\uC790\uAD6D\uC774 \uC5C6\uC2B5\uB2C8\uB2E4. (\uBC14\uB010 \uAE00 \uC5C6\uC74C)"
+    );
+  }
+  /** 키메라가 건 링크만 지움 (볼트 전체에서 키메라 표시가 있는 글만) */
+  async removeLinks() {
+    const s = this.settings;
+    let changed = 0;
+    let missing = 0;
+    await this.applyRenames();
+    for (const file of this.app.vault.getMarkdownFiles()) {
+      const legacy = s.inlineLog[file.path] ?? [];
+      const cached = await this.app.vault.cachedRead(file);
+      if (!legacy.length && !hasOurMarks(cached)) continue;
+      let did = false;
+      await this.app.vault.process(file, (data) => {
+        const r = removeAll(data, legacy);
+        missing += r.left;
+        if (r.text === null) return data;
+        if (r.text !== migrate(data)) did = true;
+        return r.text;
+      });
+      if (did) changed++;
+    }
+    s.inlineLog = {};
+    await this.saveSettings();
+    say(
+      `\uD0A4\uBA54\uB77C\uAC00 \uBC1C\uC790\uAD6D\uC744 \uD565\uC544 \uC9C0\uC6E0\uC2B5\uB2C8\uB2E4. (\uC815\uB9AC\uD55C \uAE00 ${changed}\uAC1C)` + (missing ? `
+\uD0A4\uBA54\uB77C\uAC00 \uB2F9\uC2E0\uC758 \uBC1C\uC790\uAD6D\uC744 \uAD6C\uACBD\uD558\uACE0 \uC654\uC2B5\uB2C8\uB2E4. (\uC190\uC73C\uB85C \uACE0\uCCD0\uC838 \uBABB \uCC3E\uC740 \uB9C1\uD06C ${missing}\uAC1C)` : ""),
+      missing ? 9e3 : 6e3
+    );
+  }
+  /**
+   * 적어 둔 인물 이름 바뀜을 글마다 남긴 기록(제자리·맨 아래 줄)에 반영.
+   * 이름이 바뀐 직후가 아니라 걸기·지우기 직전에 해야 옵시디언의 링크 자동 고침이 끝난 뒤라 안전하고,
+   * 링크 글자도 옵시디언이 본문에 써 넣는 모양(멍뭉)과 같게 나옴
+   */
+  async applyRenames() {
+    const s = this.settings;
+    if (s.linkRenames.length === 0) return;
+    const jobs = [];
+    for (const r of s.linkRenames) {
+      const f = this.app.vault.getAbstractFileByPath(r.path);
+      if (f instanceof import_obsidian3.TFile) jobs.push({ from: r.from, to: this.linkTextFor(f) });
+    }
+    if (jobs.length) {
+      for (const note of this.app.vault.getMarkdownFiles()) {
+        const t = await this.app.vault.cachedRead(note);
+        if (!hasOurMarks(t)) continue;
+        await this.app.vault.process(note, (d) => jobs.reduce((x, j) => renameInRecords(x, j.from, j.to) ?? x, d));
+      }
+    }
+    s.linkRenames = [];
+    await this.saveSettings();
+  }
+  // ── 2. 인덱스 ──────────────────────────────────────
+  async runIndex(folders = this.indexTargets()) {
+    if (folders.length === 0) {
+      warn("\uD0A4\uBA54\uB77C\uAC00 \uC778\uB371\uC2A4 \uD3F4\uB354\uB97C \uBA39\uACE0\uC2F6\uC5B4\uD569\uB2C8\uB2E4. (\uC778\uB371\uC2A4 \uD3F4\uB354 \uBBF8\uC9C0\uC815)");
+      this.openSettings();
+      return;
+    }
+    let made = 0;
+    const blocked = [];
+    const depth = (p) => p.split("/").length;
+    const ordered = [...folders].sort((a, b) => depth(b) - depth(a));
+    for (const path of ordered) {
+      const folder = this.app.vault.getAbstractFileByPath(path);
+      if (!(folder instanceof import_obsidian3.TFolder)) continue;
+      const indexName = `${folder.name}.md`;
+      const subfolders = folder.children.filter((c) => c instanceof import_obsidian3.TFolder && !c.name.startsWith(".")).sort((a, b) => a.name.localeCompare(b.name, "ko", { numeric: true }));
+      const notes = folder.children.filter((c) => c instanceof import_obsidian3.TFile && c.extension === "md" && c.name !== indexName).sort((a, b) => a.basename.localeCompare(b.basename, "ko", { numeric: true }));
+      if (subfolders.length === 0 && notes.length === 0) continue;
+      const out = [`# ${folder.name}`, ""];
+      if (subfolders.length) {
+        out.push("## \u{1F4C1} \uD558\uC704 \uD3F4\uB354", "");
+        for (const sf of subfolders) {
+          const idx = this.app.vault.getAbstractFileByPath((0, import_obsidian3.normalizePath)(`${sf.path}/${sf.name}.md`));
+          out.push(idx instanceof import_obsidian3.TFile ? `- [[${this.linkTextFor(idx, `${folder.path}/${indexName}`)}|\u{1F4C1} ${sf.name}]]` : `- \u{1F4C1} ${sf.name}`);
+        }
+        out.push("");
+      }
+      if (notes.length) {
+        out.push("## \u{1F4C4} \uB178\uD2B8", "");
+        for (const n of notes) {
+          const lt = this.linkTextFor(n, `${folder.path}/${indexName}`);
+          out.push(lt === n.basename ? `- [[${lt}]]` : `- [[${lt}|${n.basename}]]`);
+        }
+        out.push("");
+      }
+      const indexPath = (0, import_obsidian3.normalizePath)(`${folder.path}/${indexName}`);
+      const existing = this.app.vault.getAbstractFileByPath(indexPath);
+      if (existing instanceof import_obsidian3.TFile && !await this.isOurIndex(existing)) {
+        blocked.push(indexPath);
+        continue;
+      }
+      await this.writeFile(indexPath, setProps(out.join("\n").replace(/\s+$/, "") + "\n", { [P_INDEX]: true }));
+      made++;
+    }
+    let msg = made ? `\uD0A4\uBA54\uB77C\uAC00 \uD3F4\uB354 ${made}\uAC1C\uB97C \uB465\uC9C0\uC5D0 \uBCF4\uAD00\uD588\uC2B5\uB2C8\uB2E4. (\uC778\uB371\uC2A4 ${made}\uAC1C \uC0DD\uC131)` : "\uD0A4\uBA54\uB77C \uB465\uC9C0\uC5D0 \uB123\uC744 \uAC8C \uC5C6\uC2B5\uB2C8\uB2E4. (\uBE48 \uD3F4\uB354)";
+    if (blocked.length) msg += `
+\uD0A4\uBA54\uB77C\uB294 \uB0A8\uC758 \uB465\uC9C0\uB97C \uAC74\uB4DC\uB9AC\uC9C0 \uC54A\uC2B5\uB2C8\uB2E4. (\uAC19\uC740 \uC774\uB984 \uD30C\uC77C\uC774 \uC788\uC5B4 \uAC74\uB108\uB700: ${blocked.join(", ")})`;
+    say(msg, blocked.length ? 12e3 : 6e3);
+  }
+  indexTargets() {
+    return [...this.effectiveFolders(this.settings.indexFolders, this.settings.indexDeep, this.settings.indexOff)];
+  }
+  /** 키메라가 만든 인덱스인지 (표시가 있는지) */
+  async isOurIndex(file) {
+    const text = await this.app.vault.cachedRead(file);
+    return text.includes(OLD_INDEX_MARKER) || readProps(text)[P_INDEX] === true;
+  }
+  async removeIndex(folders = this.indexTargets()) {
+    let removed = 0;
+    for (const path of folders) {
+      const folder = this.app.vault.getAbstractFileByPath(path);
+      if (!(folder instanceof import_obsidian3.TFolder)) continue;
+      const f = this.app.vault.getAbstractFileByPath((0, import_obsidian3.normalizePath)(`${folder.path}/${folder.name}.md`));
+      if (f instanceof import_obsidian3.TFile && await this.isOurIndex(f)) {
+        await this.app.fileManager.trashFile(f);
+        removed++;
+      }
+    }
+    say(`\uD0A4\uBA54\uB77C\uAC00 \uC778\uB371\uC2A4 ${removed}\uAC1C\uB97C \uBA39\uC5B4 \uCE58\uC6E0\uC2B5\uB2C8\uB2E4. (\uD734\uC9C0\uD1B5\uC73C\uB85C \uC774\uB3D9)`);
+  }
+  // ── 링크 없는 글 찾기 ──────────────────────────────
+  /** 고른 폴더 안에서 나가는 위키링크가 하나도 없는 글 */
+  unlinkedIn(selected, deep, off) {
+    return this.notesIn(selected, deep, off).filter((f) => !this.app.metadataCache.getFileCache(f)?.links?.length).sort((a, b) => a.path.localeCompare(b.path, "ko", { numeric: true }));
+  }
+  showUnlinked() {
+    const s = this.settings;
+    if (s.linkCheckFolders.length + s.linkCheckDeep.length === 0) {
+      warn("\uD0A4\uBA54\uB77C\uAC00 \uC0B4\uD3B4\uBCFC \uD3F4\uB354\uB97C \uBAA8\uB985\uB2C8\uB2E4. (\uB9C1\uD06C \uC5C6\uB294 \uAE00 \uCC3E\uC744 \uD3F4\uB354 \uBBF8\uC9C0\uC815)");
+      return;
+    }
+    const files = this.unlinkedIn(s.linkCheckFolders, s.linkCheckDeep, s.linkCheckOff);
+    if (files.length === 0) {
+      say("\uD0A4\uBA54\uB77C\uAC00 \uB9C1\uD06C \uC5C6\uB294 \uAE00\uC744 \uCC3E\uC9C0 \uBABB\uD588\uC2B5\uB2C8\uB2E4. (\uBAA8\uB4E0 \uAE00\uC5D0 \uB9C1\uD06C \uC788\uC74C)");
+      return;
+    }
+    new FileListModal(this.app, this, `\uB9C1\uD06C \uC5C6\uB294 \uAE00 ${files.length}\uAC1C`, files).open();
+  }
+  // ── 키메라가 만든 카톡 지우기 ──────────────────────
+  /** 고른 폴더 안의 키메라 카톡 파일 (위키링크를 걸어 둔 파일도 포함) */
+  async kakaoFilesIn(selected, deep, off) {
+    const out = [];
+    for (const f of this.notesIn(selected, deep, off)) if (isKakaoFile(await this.app.vault.cachedRead(f))) out.push(f);
+    return out;
+  }
+  async deleteKakao(files) {
+    for (const f of files) await this.app.fileManager.trashFile(f);
+    say(`\uD0A4\uBA54\uB77C\uAC00 \uCE74\uD1A1 ${files.length}\uAC1C\uB97C \uD1A0\uD574 \uB0C8\uC2B5\uB2C8\uB2E4. (\uD734\uC9C0\uD1B5\uC73C\uB85C \uC774\uB3D9)`);
+  }
+  async pickDeleteKakao() {
+    const s = this.settings;
+    if (s.kakaoDelFolders.length + s.kakaoDelDeep.length === 0) {
+      warn("\uD0A4\uBA54\uB77C\uAC00 \uCE58\uC6B8 \uD3F4\uB354\uB97C \uBAA8\uB985\uB2C8\uB2E4. (\uC9C0\uC6B8 \uCE74\uD1A1 \uD3F4\uB354 \uBBF8\uC9C0\uC815)");
+      return;
+    }
+    const files = await this.kakaoFilesIn(s.kakaoDelFolders, s.kakaoDelDeep, s.kakaoDelOff);
+    if (files.length === 0) {
+      say("\uD0A4\uBA54\uB77C\uAC00 \uCE58\uC6B8 \uCE74\uD1A1\uC774 \uC5C6\uC2B5\uB2C8\uB2E4. (\uD0A4\uBA54\uB77C\uAC00 \uB9CC\uB4E0 \uCE74\uD1A1 \uD30C\uC77C \uC5C6\uC74C)");
+      return;
+    }
+    if (await confirmDelete(this.app, files.length)) await this.deleteKakao(files);
+  }
+  // ── 업데이트 ───────────────────────────────────────
+  /**
+   * 옛 버전이 남긴 것을 지금 형식으로 옮김. 여러 번 눌러도 됨(옮길 게 없으면 아무것도 안 바꿈).
+   * 지금 하는 일: 1.0.0까지의 주석 표시 → 속성. 다음에 형식이 또 바뀌면 여기에 줄을 더함.
+   */
+  async runUpdate() {
+    let moved = 0;
+    let seen = 0;
+    await this.applyRenames();
+    for (const file of this.app.vault.getMarkdownFiles()) {
+      if (++seen % 50 === 0) await sleep(0);
+      if (!hasOldMarks(await this.app.vault.cachedRead(file))) continue;
+      let did = false;
+      await this.app.vault.process(file, (data) => {
+        const next = migrate(data);
+        if (next !== data) did = true;
+        return next;
+      });
+      if (did) moved++;
+    }
+    say(moved ? `\uD0A4\uBA54\uB77C\uAC00 \uD138\uAC08\uC774\uB97C \uB9C8\uCCE4\uC2B5\uB2C8\uB2E4. (\uC61B \uD45C\uC2DC\uB97C \uC18D\uC131\uC73C\uB85C \uC62E\uAE34 \uD30C\uC77C ${moved}\uAC1C)` : "\uD0A4\uBA54\uB77C\uC5D0\uAC8C \uBE60\uC9C8 \uD138\uC774 \uC5C6\uC2B5\uB2C8\uB2E4. (\uC62E\uAE38 \uC61B \uD45C\uC2DC \uC5C6\uC74C)");
+  }
+  // ── 3. 카톡 ────────────────────────────────────────
+  pickKakaoFile() {
+    new KakaoImportModal(this.app, this).open();
+  }
+  kakaoNameOk() {
+    const bad = _Chimaera.badNameChars(this.settings.kakaoFolderName);
+    if (bad.length) warn(nameWarning(bad));
+    return bad.length === 0;
+  }
+  /** 고르거나 끌어다 놓은 파일 처리 (조금씩 잘라 읽음) */
+  async importKakaoFile(file) {
+    if (!this.kakaoNameOk()) return;
+    try {
+      const fmt = detectFormat(await file.slice(0, 65536).text());
+      if (!fmt) {
+        warn(UNKNOWN_FORMAT);
+        return;
+      }
+      if (file.size > BIG_FILE && !await confirmBig(this.app, file)) return;
+      await this.importKakaoLines(fmt, () => fileLines(file), file.name);
+    } catch (e) {
+      console.error("[\uD0A4\uBA54\uB77C] \uCE74\uD1A1 \uAC00\uC838\uC624\uAE30 \uC2E4\uD328", e);
+      warn("\uD0A4\uBA54\uB77C\uAC00 \uCE74\uD1A1 \uD30C\uC77C\uC744 \uD0C8\uCDE8\uB2F9\uD588\uC2B5\uB2C8\uB2E4. (\uCE74\uD1A1 \uAC00\uC838\uC624\uAE30 \uC2E4\uD328)");
+    }
+  }
+  /** 글자 통째로 받는 쪽 (작은 파일·테스트용) */
+  async importKakao(raw) {
+    if (!this.kakaoNameOk()) return;
+    const text = raw.replace(/^﻿/, "");
+    const fmt = detectFormat(text.slice(0, 65536));
+    if (!fmt) {
+      warn(UNKNOWN_FORMAT);
+      return;
+    }
+    await this.importKakaoLines(fmt, () => textLines(text), "");
+  }
+  async importKakaoLines(fmt, open2, label) {
+    const s = this.settings;
+    const base = this.kakaoBase();
+    const nameMap = /* @__PURE__ */ new Map();
+    for (const l of lines(s.kakaoNameMap)) {
+      const i = l.indexOf("=");
+      if (i > 0) nameMap.set(l.slice(0, i).trim(), l.slice(i + 1).trim());
+    }
+    const opt = { showNames: s.kakaoShowNames, nameMap, speakers: new Set(lines(s.kakaoSpeakers)) };
+    const from = s.kakaoFrom ? s.kakaoFrom.replace(/-/g, ".") : "";
+    const to = s.kakaoTo ? s.kakaoTo.replace(/-/g, ".") : "";
+    const unit = s.kakaoUnit;
+    const folderFor = (y, m) => {
+      if (!s.kakaoDateFolders) return base;
+      const parts2 = [base, `${y}`];
+      if (m !== void 0) parts2.push(monthKey(y, m));
+      return parts2.filter((x) => x).join("/");
+    };
+    const at = async (folder, name) => {
+      await this.ensureFolder(folder);
+      return (0, import_obsidian3.normalizePath)(folder ? `${folder}/${name}.md` : `${name}.md`);
+    };
+    let cancelled = false;
+    let days = 0;
+    const frag = document.createDocumentFragment();
+    const text = frag.createSpan({ text: `\uD0A4\uBA54\uB77C\uAC00 \uC5B8\uC5B4\uB97C \uBC30\uC6B0\uACE0 \uC788\uC2B5\uB2C8\uB2E4.${label ? ` (${label})` : ""}` });
+    const countEl = frag.createDiv({ cls: "chimaera-progress", text: "\uC0BC\uD0AC \uC900\uBE44 \uC911" });
+    const stopBtn = frag.createEl("button", { text: "\uADF8\uB9CC", cls: "chimaera-stop" });
+    stopBtn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      cancelled = true;
+      stopBtn.disabled = true;
+      countEl.setText("\uC774\uBC88 \uB0A0\uAE4C\uC9C0\uB9CC \uC0BC\uD0A4\uACE0 \uBA48\uCDA5\uB2C8\uB2E4");
+    });
+    void text;
+    const progress = new import_obsidian3.Notice(frag, 0);
+    let lastPaint = 0;
+    const paint = () => {
+      const now = Date.now();
+      if (cancelled || now - lastPaint < 200) return;
+      lastPaint = now;
+      countEl.setText(`${days}\uC77C\uC9F8 \uC0BC\uD0A4\uB294 \uC911`);
+    };
+    let added = 0;
+    let extended = 0;
+    let skipped = 0;
+    let inRange = 0;
+    const saved = /* @__PURE__ */ new Set();
+    const writeDay = async (b) => {
+      const path = await at(folderFor(b.year, b.month), b.key);
+      const existing = this.app.vault.getAbstractFileByPath(path);
+      if (existing instanceof import_obsidian3.TFile && s.kakaoConflict === "skip") {
+        const r = mergeDayFile(await this.app.vault.read(existing), b, opt);
+        if (r.text !== null) await this.app.vault.modify(existing, r.text);
+        if (r.extended) extended++;
+        else skipped++;
+        return;
+      }
+      const content = buildDayFile(b, opt);
+      if (content === null) return;
+      await this.writeFile(path, content);
+      added++;
+    };
+    const writeGroup = async (key, gb) => {
+      const u = unit;
+      const path = await at(u === "month" ? folderFor(gb[0].year) : base, key);
+      const existing = this.app.vault.getAbstractFileByPath(path);
+      if (existing instanceof import_obsidian3.TFile && s.kakaoConflict === "skip") {
+        const r = mergePeriodFile(await this.app.vault.read(existing), gb, opt, u);
+        added += r.added;
+        extended += r.extended;
+        skipped += r.skipped;
+        if (r.text !== null) await this.app.vault.modify(existing, r.text);
+        return;
+      }
+      const content = buildPeriodFile(gb, opt, u);
+      if (content === null) return;
+      await this.writeFile(path, content);
+      added += gb.length;
+    };
+    let group = null;
+    const flushDay = async (b) => {
+      days++;
+      if (unit === "day") await writeDay(b);
+      else {
+        const key = unit === "month" ? monthKey(b.year, b.month) : `${b.year}`;
+        if (group && group.key !== key) {
+          await writeGroup(group.key, group.blocks);
+          group = null;
+        }
+        if (!group) group = { key, blocks: [] };
+        group.blocks.push(b);
+      }
+      paint();
+      if (days % 10 === 0) await sleep(0);
+    };
+    try {
+      const speakers = /* @__PURE__ */ new Set();
+      if (fmt === "pc-ko" || fmt === "pc-en") {
+        for await (const l of open2()) {
+          if (cancelled) break;
+          const sp = pcSpeaker(fmt, l);
+          if (sp) speakers.add(sp);
+        }
+      }
+      const reader = new KakaoReader(fmt, speakers);
+      let day = null;
+      const take = async (m) => {
+        const key = dayKey(m.year, m.month, m.day);
+        if (from && key < from || to && key > to) return;
+        inRange++;
+        if (opt.showNames && (opt.speakers.size === 0 || opt.speakers.has(m.sender))) saved.add(nameMap.get(m.sender) ?? m.sender);
+        if (day && day.key !== key) {
+          await flushDay(day);
+          day = null;
+        }
+        if (!day) day = { key, year: m.year, month: m.month, day: m.day, msgs: [] };
+        day.msgs.push(m);
+      };
+      for await (const l of open2()) {
+        if (cancelled) break;
+        const m = reader.feed(l);
+        if (m) await take(m);
+      }
+      const last = reader.end();
+      if (last && !cancelled) await take(last);
+      if (day) await flushDay(day);
+      if (group) await writeGroup(group.key, group.blocks);
+    } finally {
+      progress.hide();
+    }
+    const newNames = [...saved].filter((n) => !s.chatNames.includes(n));
+    if (newNames.length) {
+      const wasEmpty = s.chatNames.length === 0;
+      s.chatNames = [...s.chatNames, ...newNames];
+      await this.saveSettings();
+      this.settingTab?.refresh();
+      await this.chatIndex.load();
+      this.rerenderPreviews();
+      if (wasEmpty && this.chatIndex.candidates.some(([n]) => !s.chatNames.includes(n)))
+        say("\uD0A4\uBA54\uB77C\uAC00 \uC774 \uB300\uD654\uC758 \uC774\uB984\uC744 \uC678\uC6E0\uC2B5\uB2C8\uB2E4. \uC608\uC804 \uCE74\uD1A1 \uB178\uD2B8\uC758 \uC774\uB984\uC740 \uC124\uC815 > \uB9D0\uD48D\uC120 \uBCF4\uAE30 > \uC774\uB984\uC5D0\uC11C \uACE8\uB77C \uC8FC\uC2ED\uC2DC\uC624.", 12e3);
+    }
+    if (inRange === 0 && !cancelled) {
+      warn("\uD0A4\uBA54\uB77C\uAC00 \uACE0\uB978 \uAE30\uAC04\uC5D0\uC11C \uC0BC\uD0AC \uB9D0\uC744 \uCC3E\uC9C0 \uBABB\uD588\uC2B5\uB2C8\uB2E4. (\uAE30\uAC04 \uC124\uC815 \uD655\uC778)");
+      return;
+    }
+    const parts = [`\uC0C8\uB85C ${added}\uC77C\uCE58`];
+    if (extended) parts.push(`\uC774\uC5B4 \uBD99\uC778 \uB0A0 ${extended}\uC77C`);
+    if (skipped) parts.push(`\uC774\uBBF8 \uC788\uC5B4 \uAC74\uB108\uB6F4 \uB0A0 ${skipped}\uC77C`);
+    if (cancelled) say(`\uD0A4\uBA54\uB77C\uAC00 \uC0BC\uD0A4\uB2E4 \uB9D0\uC558\uC2B5\uB2C8\uB2E4. (${parts.join(", ")}, \uAC19\uC740 \uD30C\uC77C\uC744 \uB2E4\uC2DC \uB123\uC73C\uBA74 \uC774\uC5B4\uC11C \uC0BC\uD0B5\uB2C8\uB2E4)`, 9e3);
+    else say(`\uD0A4\uBA54\uB77C\uAC00 \uC5B8\uC5B4\uB97C... \uC0BC\uCF30\uC2B5\uB2C8\uB2E4! (${parts.join(", ")})`);
+  }
+};
+var ChimaeraModal = class extends import_obsidian3.Modal {
+  constructor(app, plugin) {
+    super(app);
+    this.plugin = plugin;
+  }
+  onOpen() {
+    const { contentEl } = this;
+    const pl = this.plugin;
+    const s = pl.settings;
+    contentEl.empty();
+    this.modalEl.addClass("chimaera-modal");
+    this.titleEl.setText("\uD0A4\uBA54\uB77C");
+    const run = (fn) => () => {
+      fn();
+      this.close();
+    };
+    if (s.linkEnabled) {
+      new import_obsidian3.Setting(contentEl).setName("\uBC31\uB9C1\uD06C").setDesc(`\uB9C1\uD06C\uB97C \uB2EC \uAE00 \uD3F4\uB354 ${pl.effectiveFolders(s.linkTargetFolders, s.linkTargetDeep, s.linkTargetOff).size}\uAC1C`).addButton((b) => b.setButtonText("\uAC78\uAE30").setCta().onClick(run(() => pl.runLinks())));
+    }
+    new import_obsidian3.Setting(contentEl).setName("\uC778\uB371\uC2A4").setDesc(`\uB300\uC0C1 \uD3F4\uB354 ${pl.indexTargets().length}\uAC1C`).addButton((b) => b.setButtonText("\uB9CC\uB4E4\uAE30").setCta().onClick(run(() => pl.runIndex())));
+    if (s.kakaoEnabled) {
+      new import_obsidian3.Setting(contentEl).setName("\uCE74\uD1A1").setDesc(`\uC800\uC7A5 \uC704\uCE58: ${pl.kakaoBase() || "\uBCFC\uD2B8 \uB9E8 \uBC14\uAE65"}`).addButton((b) => b.setButtonText("\uAC00\uC838\uC624\uAE30").setCta().onClick(run(() => pl.pickKakaoFile())));
+    }
+    new import_obsidian3.Setting(contentEl).setName("\uAC80\uC0C9").setDesc("\uC624\uB978\uCABD \uC0AC\uC774\uB4DC\uBC14\uC5D0 \uAC80\uC0C9 \uCC3D\uC744 \uC5FD\uB2C8\uB2E4.").addButton((b) => b.setButtonText("\uC5F4\uAE30").setCta().onClick(run(() => pl.openSearch())));
+    new import_obsidian3.Setting(contentEl).addButton(
+      (b) => b.setButtonText("\uC124\uC815 \uC5F4\uAE30").onClick(() => {
+        this.close();
+        pl.openSettings();
+      })
+    );
+  }
+  onClose() {
+    this.contentEl.empty();
+  }
+};
+var FileListModal = class extends import_obsidian3.Modal {
+  constructor(app, plugin, heading, files) {
+    super(app);
+    this.plugin = plugin;
+    this.heading = heading;
+    this.files = files;
+  }
+  onOpen() {
+    const { contentEl } = this;
+    contentEl.empty();
+    this.titleEl.setText(this.heading);
+    const list = contentEl.createDiv({ cls: "chimaera-tree chimaera-file-list" });
+    for (const f of this.files) {
+      const row = list.createDiv({ cls: "chimaera-row" });
+      const link = row.createEl("a", { text: f.basename, href: "#", cls: "chimaera-file-link" });
+      link.addEventListener("click", (e) => {
+        e.preventDefault();
+        this.close();
+        this.plugin.closeSettings();
+        void this.app.workspace.getLeaf(false).openFile(f);
+      });
+      const dir = f.parent && f.parent.path !== "/" ? f.parent.path : "";
+      if (dir) row.createSpan({ cls: "chimaera-badge", text: dir });
+    }
+  }
+  onClose() {
+    this.contentEl.empty();
+  }
+};
+var KakaoImportModal = class extends import_obsidian3.Modal {
+  constructor(app, plugin) {
+    super(app);
+    this.plugin = plugin;
+  }
+  onOpen() {
+    const { contentEl } = this;
+    contentEl.empty();
+    this.titleEl.setText("\uCE74\uD1A1 \uAC00\uC838\uC624\uAE30");
+    const pl = this.plugin;
+    const s = pl.settings;
+    const unit = { day: "\uC77C\uBCC4", month: "\uC6D4\uBCC4", year: "\uB144\uBCC4" }[s.kakaoUnit];
+    const period = s.kakaoFrom || s.kakaoTo ? ` \xB7 \uAE30\uAC04 ${s.kakaoFrom || "\uCC98\uC74C"} ~ ${s.kakaoTo || "\uB05D"}` : "";
+    contentEl.createEl("p", {
+      text: `\uC800\uC7A5 \uC704\uCE58: ${pl.kakaoBase() || "\uBCFC\uD2B8 \uB9E8 \uBC14\uAE65"} \xB7 ${unit}${period}`,
+      cls: "setting-item-description"
+    });
+    contentEl.createEl("p", {
+      text: "\uC2DD\uC0AC \uC911\uC778 \uD0A4\uBA54\uB77C\uB97C \uBC29\uD574\uD558\uC9C0 \uB9C8\uC2ED\uC2DC\uC624. (\uC800\uC7A5\uC774 \uB05D\uB0A0 \uB54C\uAE4C\uC9C0 \uC635\uC2DC\uB514\uC5B8\uC744 \uCF1C \uB450\uC2ED\uC2DC\uC624)",
+      cls: "chimaera-warning"
+    });
+    let picked;
+    let go;
+    const take = (file) => {
+      if (!file) return;
+      picked = file;
+      drop.setText(file.name);
+      go?.setDisabled(false);
+    };
+    const drop = contentEl.createDiv({ cls: "chimaera-drop", text: "\uCE74\uD1A1\uC5D0\uC11C \uB0B4\uBCF4\uB0B8 txt \uD30C\uC77C\uC744 \uC5EC\uAE30\uB85C \uB04C\uC5B4\uB2E4 \uB193\uC73C\uC2ED\uC2DC\uC624." });
+    const stop = (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+    };
+    drop.addEventListener("dragenter", (e) => {
+      stop(e);
+      drop.addClass("is-over");
+    });
+    drop.addEventListener("dragover", (e) => {
+      stop(e);
+      if (e.dataTransfer) e.dataTransfer.dropEffect = "copy";
+    });
+    drop.addEventListener("dragleave", (e) => {
+      stop(e);
+      drop.removeClass("is-over");
+    });
+    drop.addEventListener("drop", (e) => {
+      stop(e);
+      drop.removeClass("is-over");
+      take(e.dataTransfer?.files?.[0]);
+    });
+    contentEl.createEl("p", { text: "\uB610\uB294 \uC544\uB798\uC5D0\uC11C \uC9C1\uC811 \uACE8\uB77C \uC8FC\uC2ED\uC2DC\uC624.", cls: "setting-item-description" });
+    const input = contentEl.createEl("input", { type: "file", cls: "chimaera-file" });
+    input.addEventListener("change", () => take(input.files?.[0]));
+    new import_obsidian3.Setting(contentEl).addButton((b) => {
+      go = b;
+      b.setButtonText("\uAC00\uC838\uC624\uAE30").setCta().setDisabled(true).onClick(() => {
+        if (!picked) return;
+        this.close();
+        pl.importKakaoFile(picked);
+      });
+    });
+  }
+  onClose() {
+    this.contentEl.empty();
+  }
+};
+var FolderTree = class {
+  constructor(app, parent, expanded, opt) {
+    this.app = app;
+    this.expanded = expanded;
+    this.opt = opt;
+    this.query = "";
+    const wrap = parent.createDiv({ cls: "chimaera-tree" });
+    const search = wrap.createEl("input", { type: "search", cls: "chimaera-search", attr: { placeholder: "\uD3F4\uB354 \uC774\uB984 \uCC3E\uAE30" } });
+    search.addEventListener("input", () => {
+      this.query = search.value.trim();
+      this.render();
+    });
+    this.listEl = wrap.createDiv({ cls: "chimaera-tree-list" });
+    this.render();
+  }
+  subfolders(f) {
+    return f.children.filter((c) => c instanceof import_obsidian3.TFolder && !c.name.startsWith(".")).sort((a, b) => a.name.localeCompare(b.name, "ko", { numeric: true }));
+  }
+  /** 안쪽 폴더 전부 (몇 단계든) */
+  innerFolders(f) {
+    return this.subfolders(f).flatMap((c) => [c, ...this.innerFolders(c)]);
+  }
+  async save() {
+    await this.opt.onChange(this.opt.selected, this.opt.deep, this.opt.off);
+    this.render();
+  }
+  async apply(n) {
+    this.opt.selected = n.selected;
+    this.opt.deep = n.deep;
+    this.opt.off = n.off;
+    await this.save();
+  }
+  render() {
+    this.listEl.empty();
+    if (this.query) {
+      const q = this.query.toLowerCase();
+      const hits = this.app.vault.getAllLoadedFiles().filter((f) => f instanceof import_obsidian3.TFolder && f.path !== "/" && !f.path.split("/").some((p) => p.startsWith("."))).filter((f) => f.name.toLowerCase().includes(q)).sort((a, b) => a.path.localeCompare(b.path, "ko", { numeric: true }));
+      if (hits.length === 0) this.listEl.createDiv({ cls: "chimaera-empty", text: "\uCC3E\uB294 \uD3F4\uB354\uAC00 \uC5C6\uC2B5\uB2C8\uB2E4." });
+      for (const f of hits) this.row(f, 0, true);
+      return;
+    }
+    const top = this.subfolders(this.app.vault.getRoot());
+    if (this.opt.single !== void 0) this.rootRow();
+    if (top.length === 0 && this.opt.single === void 0) this.listEl.createDiv({ cls: "chimaera-empty", text: "\uBCFC\uD2B8\uC5D0 \uD3F4\uB354\uAC00 \uC5C6\uC2B5\uB2C8\uB2E4." });
+    for (const f of top) this.branch(f, 0);
+  }
+  /** 하나만 고르는 모드의 맨 위 줄 */
+  rootRow() {
+    const row = this.listEl.createDiv({ cls: "chimaera-row" });
+    row.style.paddingLeft = "4px";
+    row.createSpan({ cls: "chimaera-arrow" });
+    const label = row.createEl("label", { cls: "chimaera-label" });
+    const rb = label.createEl("input", { type: "radio" });
+    rb.checked = this.opt.selected.length === 0 || this.opt.selected[0] === "";
+    rb.onchange = async () => {
+      this.opt.selected = [];
+      await this.save();
+    };
+    label.createSpan({ text: this.opt.single });
+  }
+  branch(f, depth) {
+    this.row(f, depth, false);
+    if (this.expanded.has(f.path)) for (const c of this.subfolders(f)) this.branch(c, depth + 1);
+  }
+  row(f, depth, flat) {
+    const o = this.opt;
+    const kids = this.subfolders(f);
+    const row = this.listEl.createDiv({ cls: "chimaera-row" });
+    row.style.paddingLeft = `${depth * 18 + 4}px`;
+    const arrow = row.createSpan({ cls: "chimaera-arrow" });
+    if (kids.length && !flat) {
+      const open2 = this.expanded.has(f.path);
+      arrow.setText(open2 ? "\u25BE" : "\u25B8");
+      arrow.addClass("is-clickable");
+      arrow.onclick = () => {
+        if (open2) this.expanded.delete(f.path);
+        else this.expanded.add(f.path);
+        this.render();
+      };
+    }
+    const label = row.createEl("label", { cls: "chimaera-label" });
+    if (o.single !== void 0) {
+      const rb = label.createEl("input", { type: "radio" });
+      rb.checked = o.selected[0] === f.path;
+      rb.onchange = async () => {
+        o.selected = [f.path];
+        await this.save();
+      };
+      label.createSpan({ text: flat ? f.path : f.name });
+      return;
+    }
+    const cur = { selected: o.selected, deep: o.deep, off: o.off };
+    const isIn = (p) => folderIn(p, o.selected, o.deep, o.off);
+    const from = o.off.includes(f.path) ? void 0 : inheritedFrom(f.path, o.deep, o.off);
+    const cb = label.createEl("input", { type: "checkbox" });
+    cb.checked = isIn(f.path);
+    cb.onchange = () => this.apply(cb.checked ? checkFolder(f.path, kids.length > 0, cur) : uncheckFolder(f.path, cur));
+    label.createSpan({ text: flat ? f.path : f.name });
+    if (from !== void 0) label.setAttr("title", `'${from}'\uC758 \uD558\uC704\uAE4C\uC9C0\uC5D0 \uD3EC\uD568\uB418\uC5B4 \uC788\uC2B5\uB2C8\uB2E4.`);
+    if (kids.length && !flat && !this.expanded.has(f.path)) {
+      const inner = this.innerFolders(f);
+      const on = inner.filter((c) => isIn(c.path)).length;
+      const all = on === inner.length;
+      if (all && o.deep.includes(f.path)) row.createSpan({ cls: "chimaera-badge", text: "\uC548\uCABD \uC804\uBD80" });
+      else if (on && !(all && from !== void 0)) row.createSpan({ cls: "chimaera-badge", text: `\uC548\uCABD ${on}\uAC1C` });
+    }
+    if (kids.length) {
+      const deepLabel = row.createEl("label", { cls: "chimaera-deep" });
+      const dcb = deepLabel.createEl("input", { type: "checkbox" });
+      const own = o.deep.includes(f.path);
+      dcb.checked = own || from !== void 0;
+      dcb.disabled = !own && from !== void 0;
+      dcb.onchange = () => this.apply(setDeep(f.path, dcb.checked, cur));
+      deepLabel.createSpan({ text: "\uD558\uC704\uAE4C\uC9C0" });
+    }
+  }
+};
+var ChimaeraSettingTab = class extends import_obsidian3.PluginSettingTab {
+  // 펼쳐 둔 폴더 트리
+  constructor(app, plugin) {
+    super(app, plugin);
+    this.plugin = plugin;
+    this.expandedLink = /* @__PURE__ */ new Set();
+    this.expandedIndex = /* @__PURE__ */ new Set();
+    this.expandedTarget = /* @__PURE__ */ new Set();
+    this.expandedKakao = /* @__PURE__ */ new Set();
+    this.expandedCheck = /* @__PURE__ */ new Set();
+    this.expandedKakaoDel = /* @__PURE__ */ new Set();
+    this.expandedBubble = /* @__PURE__ */ new Set();
+    this.noteQuery = "";
+    this.nameQuery = "";
+    this.openTrees = /* @__PURE__ */ new Set();
+    this.refreshTimer = 0;
+  }
+  /** 열려 있을 때만 다시 그리기 (스크롤 위치 유지) */
+  refresh() {
+    if (!this.containerEl?.isShown()) return;
+    window.clearTimeout(this.refreshTimer);
+    this.refreshTimer = window.setTimeout(() => {
+      const top = this.containerEl.scrollTop;
+      this.display();
+      this.containerEl.scrollTop = top;
+    }, 150);
+  }
+  /** 제목으로는 안 찾을 노트 목록 (검색 + 체크) */
+  noteChecklist(parent) {
+    const s = this.plugin.settings;
+    const paint = this.fold(
+      parent,
+      "notes",
+      () => s.linkTitleExcludes.length ? `\uB178\uD2B8 ${s.linkTitleExcludes.length}\uAC1C \uCCB4\uD06C\uD568` : "\uCCB4\uD06C\uD55C \uB178\uD2B8 \uC5C6\uC74C",
+      (body) => this.noteChecklistBody(body, () => paint())
+    );
+  }
+  noteChecklistBody(parent, onChange) {
+    const pl = this.plugin;
+    const s = pl.settings;
+    const wrap = parent.createDiv({ cls: "chimaera-tree" });
+    const files = pl.characterFiles();
+    if (files.length === 0) {
+      wrap.createDiv({ cls: "chimaera-empty", text: "\uB9C1\uD06C\uD560 \uB178\uD2B8 \uD3F4\uB354\uB97C \uBA3C\uC800 \uACE8\uB77C \uC8FC\uC2ED\uC2DC\uC624." });
+      return;
+    }
+    const search = wrap.createEl("input", { type: "search", cls: "chimaera-search", attr: { placeholder: "\uB178\uD2B8 \uC774\uB984 \uCC3E\uAE30" } });
+    search.value = this.noteQuery;
+    const list = wrap.createDiv({ cls: "chimaera-tree-list" });
+    const render = () => {
+      list.empty();
+      const q = this.noteQuery.toLowerCase();
+      const shown = files.filter((f) => !q || f.basename.toLowerCase().includes(q)).sort((a, b) => Number(s.linkTitleExcludes.includes(b.path)) - Number(s.linkTitleExcludes.includes(a.path)));
+      if (shown.length === 0) list.createDiv({ cls: "chimaera-empty", text: "\uCC3E\uB294 \uB178\uD2B8\uAC00 \uC5C6\uC2B5\uB2C8\uB2E4." });
+      for (const f of shown) {
+        const row = list.createDiv({ cls: "chimaera-row" });
+        const label = row.createEl("label", { cls: "chimaera-label" });
+        const cb = label.createEl("input", { type: "checkbox" });
+        cb.checked = s.linkTitleExcludes.includes(f.path);
+        cb.onchange = async () => {
+          s.linkTitleExcludes = cb.checked ? [...s.linkTitleExcludes, f.path] : s.linkTitleExcludes.filter((x) => x !== f.path);
+          await pl.saveSettings();
+          onChange();
+        };
+        label.createSpan({ text: f.basename });
+        const dir = f.parent && f.parent.path !== "/" ? f.parent.path : "";
+        if (dir) row.createSpan({ cls: "chimaera-badge", text: dir });
+      }
+    };
+    search.addEventListener("input", () => {
+      this.noteQuery = search.value.trim();
+      render();
+    });
+    render();
+  }
+  /** 말풍선·검색의 이름 목록 (검색 + 체크). 후보는 카톡 노트에 나온 "…: " */
+  nameChecklist(parent) {
+    const s = this.plugin.settings;
+    const paint = this.fold(
+      parent,
+      "names",
+      () => s.chatNames.length ? `\uC774\uB984 ${s.chatNames.length}\uAC1C \uCCB4\uD06C\uD568` : "\uCCB4\uD06C\uD55C \uC774\uB984 \uC5C6\uC74C (\uD0A4\uBA54\uB77C\uAC00 \uD310\uB2E8)",
+      (body) => this.nameChecklistBody(body, () => paint())
+    );
+  }
+  nameChecklistBody(parent, onChange) {
+    const pl = this.plugin;
+    const s = pl.settings;
+    const wrap = parent.createDiv({ cls: "chimaera-tree" });
+    const search = wrap.createEl("input", { type: "search", cls: "chimaera-search", attr: { placeholder: "\uC774\uB984 \uCC3E\uAE30" } });
+    search.value = this.nameQuery;
+    const list = wrap.createDiv({ cls: "chimaera-tree-list" });
+    let timer = 0;
+    const changed = async () => {
+      await pl.saveSettings();
+      window.clearTimeout(timer);
+      timer = window.setTimeout(async () => {
+        await pl.chatIndex.load();
+        pl.rerenderPreviews();
+        this.refresh();
+      }, 700);
+    };
+    const render = () => {
+      list.empty();
+      const counts = new Map(pl.chatIndex.candidates);
+      const all = [.../* @__PURE__ */ new Set([...s.chatNames, ...counts.keys()])];
+      if (all.length === 0) {
+        list.createDiv({ cls: "chimaera-empty", text: "\uCE74\uD1A1 \uB178\uD2B8\uB97C \uC77D\uB294 \uC911\uC774\uAC70\uB098, \uC544\uC9C1 \uCE74\uD1A1 \uB178\uD2B8\uAC00 \uC5C6\uC2B5\uB2C8\uB2E4." });
+        return;
+      }
+      const q = this.nameQuery.toLowerCase();
+      const shown = all.filter((n) => !q || n.toLowerCase().includes(q)).sort((a, b) => Number(s.chatNames.includes(b)) - Number(s.chatNames.includes(a)) || (counts.get(b) ?? 0) - (counts.get(a) ?? 0)).slice(0, 300);
+      if (shown.length === 0) list.createDiv({ cls: "chimaera-empty", text: "\uCC3E\uB294 \uC774\uB984\uC774 \uC5C6\uC2B5\uB2C8\uB2E4." });
+      for (const n of shown) {
+        const row = list.createDiv({ cls: "chimaera-row" });
+        const label = row.createEl("label", { cls: "chimaera-label" });
+        const cb = label.createEl("input", { type: "checkbox" });
+        cb.checked = s.chatNames.includes(n);
+        cb.onchange = async () => {
+          s.chatNames = cb.checked ? [...s.chatNames, n] : s.chatNames.filter((x) => x !== n);
+          onChange();
+          await changed();
+        };
+        label.createSpan({ text: n });
+        row.createSpan({ cls: "chimaera-badge", text: `${counts.get(n) ?? 0}\uC904` });
+      }
+    };
+    search.addEventListener("input", () => {
+      this.nameQuery = search.value.trim();
+      render();
+    });
+    render();
+    if (pl.chatIndex.candidates.length === 0) pl.chatIndex.load().then(() => {
+      if (pl.chatIndex.candidates.length) render();
+    });
+  }
+  /**
+   * 접어 둔 칸: 평소엔 "▸ 요약" 한 줄, 누르면 펼침. 속은 처음 펼칠 때 그림.
+   * 펼친 상태는 설정 화면을 다시 그려도 유지. 돌려주는 함수로 요약을 다시 씀
+   */
+  fold(parent, key, summary, build) {
+    const box = parent.createDiv({ cls: "chimaera-fold" });
+    const head = box.createDiv({ cls: "chimaera-fold-head" });
+    const body = box.createDiv({ cls: "chimaera-fold-body" });
+    const paint = () => head.setText(`${this.openTrees.has(key) ? "\u25BE" : "\u25B8"} ${summary()}`);
+    let built = false;
+    const show = () => {
+      const open2 = this.openTrees.has(key);
+      body.toggle(open2);
+      if (open2 && !built) {
+        built = true;
+        build(body);
+      }
+      paint();
+    };
+    head.onclick = () => {
+      if (this.openTrees.has(key)) this.openTrees.delete(key);
+      else this.openTrees.add(key);
+      show();
+    };
+    show();
+    return paint;
+  }
+  /** 접어 둔 폴더 트리: "▸ 폴더 n개 고름" */
+  tree(parent, key, expanded, opt) {
+    const summary = () => {
+      if (opt.single !== void 0) return opt.selected[0] ? opt.selected[0] : opt.single;
+      const n = (/* @__PURE__ */ new Set([...opt.selected, ...opt.deep])).size;
+      return n ? `\uD3F4\uB354 ${n}\uAC1C \uACE0\uB984` : "\uACE0\uB978 \uD3F4\uB354 \uC5C6\uC74C";
+    };
+    const paint = this.fold(parent, key, summary, (body) => {
+      new FolderTree(this.app, body, expanded, {
+        ...opt,
+        onChange: async (sel, deep, off) => {
+          opt.selected = sel;
+          opt.deep = deep;
+          opt.off = off;
+          await opt.onChange(sel, deep, off);
+          paint();
+        }
+      });
+    });
+  }
+  display() {
+    const { containerEl } = this;
+    const pl = this.plugin;
+    const s = pl.settings;
+    const save = () => pl.saveSettings();
+    containerEl.empty();
+    containerEl.addClass("chimaera-settings");
+    const tabs = [
+      ["link", "\uBC31\uB9C1\uD06C"],
+      ["index", "\uC778\uB371\uC2A4"],
+      ["kakao", "\uCE74\uD1A1"],
+      ["bubble", "\uB9D0\uD48D\uC120\xB7\uAC80\uC0C9"],
+      ["delete", "\uC0AD\uC81C"]
+    ];
+    if (!tabs.some(([id]) => id === s.settingsTab)) s.settingsTab = "link";
+    const bar = containerEl.createDiv({ cls: "chimaera-tabs" });
+    for (const [id, label] of tabs) {
+      const b = bar.createEl("button", { cls: "chimaera-tab", text: label });
+      if (id === s.settingsTab) b.addClass("is-active");
+      b.onclick = async () => {
+        if (s.settingsTab === id) return;
+        s.settingsTab = id;
+        await save();
+        this.display();
+        containerEl.scrollTop = 0;
+      };
+    }
+    const el = containerEl.createDiv({ cls: "chimaera-tab-body" });
+    if (s.settingsTab === "link") this.linkTab(el, save);
+    else if (s.settingsTab === "index") this.indexTab(el, save);
+    else if (s.settingsTab === "kakao") this.kakaoTab(el, save);
+    else if (s.settingsTab === "bubble") this.bubbleTab(el, save);
+    else this.deleteTab(el, save);
+  }
+  linkTab(el, save) {
+    const pl = this.plugin;
+    const s = pl.settings;
+    new import_obsidian3.Setting(el).setName("\uBC31\uB9C1\uD06C").setHeading().addButton((b) => b.setButtonText("\uBC31\uB9C1\uD06C \uAC78\uAE30").setCta().onClick(() => pl.runLinks()));
+    new import_obsidian3.Setting(el).setName("\uC0AC\uC6A9").setDesc("\uB044\uBA74 \uB9AC\uBCF8 \uC2E4\uD589 \uCC3D\uC5D0\uC11C \uBC31\uB9C1\uD06C \uC904\uC774 \uBE60\uC9D1\uB2C8\uB2E4.").addToggle((t) => t.setValue(s.linkEnabled).onChange(async (v) => {
+      s.linkEnabled = v;
+      await save();
+    }));
+    new import_obsidian3.Setting(el).setName("\uB9C1\uD06C\uD560 \uB178\uD2B8 \uD3F4\uB354").setDesc("\uC774 \uD3F4\uB354 \uC548 \uB178\uD2B8\uC758 \uC81C\uBAA9\uACFC \uBCC4\uBA85\uC744 \uAE00\uC5D0\uC11C \uCC3E\uC544 \uB9C1\uD06C\uB97C \uAC81\uB2C8\uB2E4. '\uD558\uC704\uAE4C\uC9C0'\uB97C \uCF1C\uBA74 \uC548\uCABD \uD3F4\uB354\uC758 \uB178\uD2B8\uB3C4 \uBAA8\uB450 \uD3EC\uD568\uD569\uB2C8\uB2E4.");
+    this.tree(el, "linkSource", this.expandedLink, {
+      selected: s.linkSourceFolders,
+      deep: s.linkSourceDeep,
+      off: s.linkSourceOff,
+      onChange: async (sel, deep, off) => {
+        s.linkSourceFolders = sel;
+        s.linkSourceDeep = deep;
+        s.linkSourceOff = off;
+        await save();
+        this.refreshSoon();
+      }
+    });
+    new import_obsidian3.Setting(el).setName("\uB9C1\uD06C\uB97C \uB2EC \uAE00 \uD3F4\uB354").setDesc("\uB9C1\uD06C\uB97C \uB2EC\uC544 \uC904 \uAE00\uB4E4\uC774 \uC788\uB294 \uD3F4\uB354\uC785\uB2C8\uB2E4. '\uD558\uC704\uAE4C\uC9C0'\uB97C \uCF1C\uBA74 \uC548\uCABD \uD3F4\uB354\uC758 \uAE00\uB3C4 \uBAA8\uB450 \uD3EC\uD568\uD569\uB2C8\uB2E4.");
+    this.tree(el, "linkTarget", this.expandedTarget, {
+      selected: s.linkTargetFolders,
+      deep: s.linkTargetDeep,
+      off: s.linkTargetOff,
+      onChange: async (sel, deep, off) => {
+        s.linkTargetFolders = sel;
+        s.linkTargetDeep = deep;
+        s.linkTargetOff = off;
+        await save();
+      }
+    });
+    new import_obsidian3.Setting(el).setName("\uBCC4\uBA85 \uC18D\uC131 \uC774\uB984").setDesc("\uB178\uD2B8\uC5D0\uC11C \uBCC4\uBA85\uC744 \uC77D\uC744 \uC18D\uC131\uC785\uB2C8\uB2E4. \uBCF4\uD1B5\uC740 aliases \uADF8\uB300\uB85C \uB450\uC2DC\uBA74 \uB429\uB2C8\uB2E4.").addText((t) => t.setValue(s.linkAliasProperty).onChange(async (v) => {
+      s.linkAliasProperty = v;
+      await save();
+    }));
+    new import_obsidian3.Setting(el).setName("\uC81C\uBAA9\uC73C\uB85C \uCC3E\uC9C0 \uC54A\uC744 \uB178\uD2B8").setDesc("\uC81C\uBAA9\uC774 \uD754\uD574\uC11C \uC544\uBB34 \uB370\uB098 \uAC78\uB9AC\uB294 \uB178\uD2B8\uB97C \uCCB4\uD06C\uD558\uBA74, \uADF8 \uB178\uD2B8\uB294 \uBCC4\uBA85\uC73C\uB85C\uB9CC \uCC3E\uC2B5\uB2C8\uB2E4.");
+    this.noteChecklist(el);
+    new import_obsidian3.Setting(el).setName("\uB9C1\uD06C \uBC29\uC2DD").setDesc("\uB9E8 \uC544\uB798 \uC904: \uAE00 \uB9E8 \uC544\uB798\uC5D0 \uB9C1\uD06C\uB97C \uD55C \uC904\uB85C \uBAA8\uC74D\uB2C8\uB2E4. \uC81C\uC790\uB9AC: \uAE00 \uC548\uC5D0\uC11C \uCC98\uC74C \uB098\uC628 \uC774\uB984\uC5D0 \uBC14\uB85C \uB9C1\uD06C\uB97C \uAC81\uB2C8\uB2E4.").addDropdown((d) => d.addOption("bottom", "\uB9E8 \uC544\uB798 \uC904").addOption("inline", "\uC81C\uC790\uB9AC").setValue(s.linkMode).onChange(async (v) => {
+      s.linkMode = v;
+      await save();
+    }));
+    new import_obsidian3.Setting(el).setName("\uB9C1\uD06C \uC5C6\uB294 \uAE00 \uCC3E\uAE30").setHeading().addButton((b) => b.setButtonText("\uCC3E\uAE30").setCta().onClick(() => pl.showUnlinked()));
+    el.createEl("p", {
+      cls: "setting-item-description",
+      text: "\uACE0\uB978 \uD3F4\uB354\uC5D0\uC11C \uC704\uD0A4\uB9C1\uD06C\uAC00 \uD558\uB098\uB3C4 \uC5C6\uB294 \uAE00\uC744 \uCC3E\uC544 \uBAA9\uB85D\uC73C\uB85C \uBCF4\uC5EC \uC90D\uB2C8\uB2E4. \uBAA9\uB85D\uC5D0\uC11C \uC774\uB984\uC744 \uB204\uB974\uBA74 \uADF8 \uAE00\uC774 \uC5F4\uB9BD\uB2C8\uB2E4."
+    });
+    this.tree(el, "linkCheck", this.expandedCheck, {
+      selected: s.linkCheckFolders,
+      deep: s.linkCheckDeep,
+      off: s.linkCheckOff,
+      onChange: async (sel, deep, off) => {
+        s.linkCheckFolders = sel;
+        s.linkCheckDeep = deep;
+        s.linkCheckOff = off;
+        await save();
+      }
+    });
+  }
+  indexTab(el, save) {
+    const pl = this.plugin;
+    const s = pl.settings;
+    new import_obsidian3.Setting(el).setName("\uC778\uB371\uC2A4").setHeading().addButton((b) => b.setButtonText("\uC778\uB371\uC2A4 \uB9CC\uB4E4\uAE30").setCta().onClick(() => pl.runIndex()));
+    new import_obsidian3.Setting(el).setName("\uC778\uB371\uC2A4\uB97C \uB9CC\uB4E4 \uD3F4\uB354").setDesc("\uCCB4\uD06C\uD55C \uD3F4\uB354\uC5D0 \uD3F4\uB354\uC774\uB984.md \uC778\uB371\uC2A4\uB97C \uB9CC\uB4ED\uB2C8\uB2E4. '\uD558\uC704\uAE4C\uC9C0'\uB97C \uCF1C\uBA74 \uC548\uCABD \uD3F4\uB354 \uC804\uBD80\uC5D0\uB3C4 \uB9CC\uB4E4\uACE0, \uB098\uC911\uC5D0 \uC0DD\uAE30\uB294 \uD3F4\uB354\uB3C4 \uD3EC\uD568\uD569\uB2C8\uB2E4. \uD30C\uC77C \uBAA9\uB85D\uC5D0\uC11C \uD3F4\uB354\uB97C \uC6B0\uD074\uB9AD\uD574\uB3C4 \uB9CC\uB4E4 \uC218 \uC788\uC2B5\uB2C8\uB2E4.");
+    this.tree(el, "index", this.expandedIndex, {
+      selected: s.indexFolders,
+      deep: s.indexDeep,
+      off: s.indexOff,
+      onChange: async (sel, deep, off) => {
+        s.indexFolders = sel;
+        s.indexDeep = deep;
+        s.indexOff = off;
+        await save();
+      }
+    });
+  }
+  kakaoTab(el, save) {
+    const pl = this.plugin;
+    const s = pl.settings;
+    new import_obsidian3.Setting(el).setName("\uCE74\uD1A1").setHeading().addButton((b) => b.setButtonText("\uCE74\uD1A1 \uAC00\uC838\uC624\uAE30").setCta().onClick(() => {
+      pl.closeSettings();
+      pl.pickKakaoFile();
+    }));
+    new import_obsidian3.Setting(el).setName("\uC0AC\uC6A9").setDesc("\uB044\uBA74 \uB9AC\uBCF8 \uC2E4\uD589 \uCC3D\uC5D0\uC11C \uCE74\uD1A1 \uC904\uC774 \uBE60\uC9D1\uB2C8\uB2E4.").addToggle((t) => t.setValue(s.kakaoEnabled).onChange(async (v) => {
+      s.kakaoEnabled = v;
+      await save();
+    }));
+    const preview = () => {
+      const base = pl.kakaoBase();
+      const ex = s.kakaoUnit === "day" ? s.kakaoDateFolders ? "2024/2024.01/2024.01.05.md" : "2024.01.05.md" : s.kakaoUnit === "month" ? s.kakaoDateFolders ? "2024/2024.01.md" : "2024.01.md" : "2024.md";
+      return `\uC800\uC7A5 \uC608\uC2DC: ${base ? base + "/" : ""}${ex}`;
+    };
+    let previewEl = null;
+    const updatePreview = () => {
+      if (!previewEl) return;
+      const bad = Chimaera.badNameChars(s.kakaoFolderName);
+      previewEl.toggleClass("chimaera-error", bad.length > 0);
+      previewEl.setText(bad.length ? nameWarning(bad) : preview());
+    };
+    new import_obsidian3.Setting(el).setName("\uCE74\uD1A1 \uD3F4\uB354\uB97C \uB9CC\uB4E4 \uACF3").setDesc("\uCE74\uD1A1 \uD3F4\uB354\uB97C \uB123\uC744 \uACF3\uC785\uB2C8\uB2E4. \uC774\uBBF8 \uC788\uB294 \uD3F4\uB354 \uC911\uC5D0\uC11C \uD558\uB098\uB97C \uACE0\uB985\uB2C8\uB2E4.");
+    this.tree(el, "kakaoOut", this.expandedKakao, {
+      selected: s.kakaoOutputFolder ? [s.kakaoOutputFolder] : [],
+      deep: [],
+      off: [],
+      single: "\uBCFC\uD2B8 \uB9E8 \uBC14\uAE65 (\uC544\uBB34 \uD3F4\uB354 \uC548\uB3C4 \uC544\uB2D8)",
+      onChange: async (sel) => {
+        s.kakaoOutputFolder = sel[0] ?? "";
+        await save();
+        updatePreview();
+      }
+    });
+    new import_obsidian3.Setting(el).setName("\uCE74\uD1A1 \uD3F4\uB354 \uC774\uB984").setDesc("\uC704\uC5D0\uC11C \uACE0\uB978 \uACF3 \uC548\uC5D0 \uC774 \uC774\uB984\uC73C\uB85C \uD3F4\uB354\uB97C \uC0C8\uB85C \uB9CC\uB4E4\uC5B4 \uC800\uC7A5\uD569\uB2C8\uB2E4. \uC774\uBBF8 \uC788\uC73C\uBA74 \uADF8 \uD3F4\uB354\uC5D0 \uC774\uC5B4\uC11C \uC800\uC7A5\uD569\uB2C8\uB2E4. \uBE44\uC6B0\uBA74 \uACE0\uB978 \uACF3\uC5D0 \uBC14\uB85C \uC800\uC7A5\uD569\uB2C8\uB2E4.").addText((t) => t.setPlaceholder("\uC608: \uCF00\uB974\uBCA0\uB85C\uC2A4 \uCE74\uD1A1").setValue(s.kakaoFolderName).onChange(async (v) => {
+      s.kakaoFolderName = v;
+      await save();
+      updatePreview();
+    }));
+    previewEl = el.createEl("p", { cls: "setting-item-description chimaera-preview" });
+    updatePreview();
+    new import_obsidian3.Setting(el).setName("\uC800\uC7A5 \uB2E8\uC704").addDropdown((d) => d.addOption("day", "\uC77C\uBCC4").addOption("month", "\uC6D4\uBCC4").addOption("year", "\uB144\uBCC4").setValue(s.kakaoUnit).onChange(async (v) => {
+      s.kakaoUnit = v;
+      await save();
+      updatePreview();
+    }));
+    new import_obsidian3.Setting(el).setName("\uB144\xB7\uC6D4 \uD3F4\uB354\uB85C \uB098\uB204\uAE30").setDesc("\uC77C\uBCC4\uC774\uBA74 \uB144 \uD3F4\uB354 \uC548\uC5D0 \uC6D4 \uD3F4\uB354\uB97C, \uC6D4\uBCC4\uC774\uBA74 \uB144 \uD3F4\uB354\uB97C \uB9CC\uB4E4\uC5B4 \uB123\uC2B5\uB2C8\uB2E4. \uB044\uBA74 \uD55C \uD3F4\uB354\uC5D0 \uBAA8\uB450 \uC800\uC7A5\uD569\uB2C8\uB2E4. \uB144\uBCC4\uC740 \uD3F4\uB354 \uC5C6\uC774 \uC800\uC7A5\uD569\uB2C8\uB2E4.").addToggle((t) => t.setValue(s.kakaoDateFolders).onChange(async (v) => {
+      s.kakaoDateFolders = v;
+      await save();
+      updatePreview();
+    }));
+    const dateSetting = (name, desc, get, set) => {
+      new import_obsidian3.Setting(el).setName(name).setDesc(desc).addText((t) => {
+        t.inputEl.type = "date";
+        t.setValue(get()).onChange(async (v) => {
+          set(v);
+          await save();
+        });
+      }).addExtraButton((b) => b.setIcon("x").setTooltip("\uBE44\uC6B0\uAE30").onClick(async () => {
+        set("");
+        await save();
+        this.refreshSoon();
+      }));
+    };
+    dateSetting("\uC2DC\uC791 \uB0A0\uC9DC", "\uC774 \uB0A0\uC9DC\uBD80\uD130\uC758 \uB300\uD654\uB9CC \uC800\uC7A5\uD569\uB2C8\uB2E4. \uBE44\uC6B0\uBA74 \uCC98\uC74C\uBD80\uD130 \uC800\uC7A5\uD569\uB2C8\uB2E4.", () => s.kakaoFrom, (v) => s.kakaoFrom = v);
+    dateSetting("\uB05D \uB0A0\uC9DC", "\uC774 \uB0A0\uC9DC\uAE4C\uC9C0\uC758 \uB300\uD654\uB9CC \uC800\uC7A5\uD569\uB2C8\uB2E4. \uBE44\uC6B0\uBA74 \uB05D\uAE4C\uC9C0 \uC800\uC7A5\uD569\uB2C8\uB2E4.", () => s.kakaoTo, (v) => s.kakaoTo = v);
+    new import_obsidian3.Setting(el).setName("\uC774\uB984 \uD45C\uC2DC").setDesc("\uB044\uBA74 '\uC774\uB984: ' \uC5C6\uC774 \uB9D0\uD55C \uB0B4\uC6A9\uB9CC \uB0A8\uAE41\uB2C8\uB2E4. \uB044\uACE0 \uC800\uC7A5\uD55C \uB0A0\uC740 \uB9D0\uD48D\uC120\uC73C\uB85C \uBCF4\uC774\uC9C0 \uC54A\uC2B5\uB2C8\uB2E4.").addToggle((t) => t.setValue(s.kakaoShowNames).onChange(async (v) => {
+      s.kakaoShowNames = v;
+      await save();
+    }));
+    new import_obsidian3.Setting(el).setName("\uC774\uB984 \uBC14\uAFB8\uAE30").setDesc("\uD55C \uC904\uC5D0 \uD558\uB098\uC529 \uC6D0\uB798\uC774\uB984=\uBC14\uAFC0\uC774\uB984 \uC73C\uB85C \uC801\uC2B5\uB2C8\uB2E4. (\uC608: \uCF00\uB974\uBCA0\uB85C\uC2A4=\uBA4D\uBA4D\uC774)").addTextArea((t) => t.setValue(s.kakaoNameMap).onChange(async (v) => {
+      s.kakaoNameMap = v;
+      await save();
+    }));
+    new import_obsidian3.Setting(el).setName("\uC800\uC7A5\uD560 \uC0AC\uB78C").setDesc("\uC774 \uC0AC\uB78C\uC758 \uB9D0\uB9CC \uC800\uC7A5\uD558\uB824\uBA74 \uCE74\uD1A1\uC5D0 \uCC0D\uD78C \uC774\uB984 \uADF8\uB300\uB85C \uD55C \uC904\uC5D0 \uD558\uB098\uC529 \uC801\uC2B5\uB2C8\uB2E4. \uBE44\uC6B0\uBA74 \uBAA8\uB450 \uC800\uC7A5\uD569\uB2C8\uB2E4.").addTextArea((t) => t.setValue(s.kakaoSpeakers).onChange(async (v) => {
+      s.kakaoSpeakers = v;
+      await save();
+    }));
+    new import_obsidian3.Setting(el).setName("\uC774\uBBF8 \uC800\uC7A5\uB41C \uB0A0\uC9DC").setDesc("\uAC74\uB108\uB6F0\uAE30: \uC774\uBBF8 \uC800\uC7A5\uB41C \uB0A0\uC740 \uADF8\uB300\uB85C \uB450\uACE0, \uADF8 \uB4A4\uC5D0 \uC0C8\uB85C \uC0DD\uAE34 \uB300\uD654\uB9CC \uC774\uC5B4 \uBD99\uC785\uB2C8\uB2E4. \uB36E\uC5B4\uC4F0\uAE30: \uC0C8 \uB0B4\uC6A9\uC73C\uB85C \uBC14\uAFC9\uB2C8\uB2E4. \uB36E\uC5B4\uC4F0\uBA74 \uADF8 \uD30C\uC77C\uC5D0 \uAC78\uC5B4 \uB454 \uB9C1\uD06C\uB3C4 \uC0AC\uB77C\uC9D1\uB2C8\uB2E4.").addDropdown((d) => d.addOption("skip", "\uAC74\uB108\uB6F0\uAE30").addOption("overwrite", "\uB36E\uC5B4\uC4F0\uAE30").setValue(s.kakaoConflict).onChange(async (v) => {
+      s.kakaoConflict = v;
+      await save();
+    }));
+  }
+  bubbleTab(el, save) {
+    const pl = this.plugin;
+    const s = pl.settings;
+    const redraw = async () => {
+      await save();
+      pl.rerenderPreviews();
+    };
+    new import_obsidian3.Setting(el).setName("\uB9D0\uD48D\uC120 \uBCF4\uAE30").setHeading();
+    new import_obsidian3.Setting(el).setName("\uC0AC\uC6A9").setDesc("\uC77D\uAE30 \uBAA8\uB4DC\uC5D0\uC11C \uD0A4\uBA54\uB77C\uAC00 \uC800\uC7A5\uD55C \uCE74\uD1A1 \uB178\uD2B8\uB97C \uCC44\uD305\uCC3D\uCC98\uB7FC \uBCF4\uC5EC \uC90D\uB2C8\uB2E4. \uD30C\uC77C \uB0B4\uC6A9\uC740 \uBC14\uAFB8\uC9C0 \uC54A\uC2B5\uB2C8\uB2E4. \uC4F0\uAE30 \uBAA8\uB4DC\uC640 \uD0A4\uBA54\uB77C\uAC00 \uC4F0\uC9C0 \uC54A\uC740 \uAE00\uC740 \uADF8\uB300\uB85C\uC785\uB2C8\uB2E4.").addToggle((t) => t.setValue(s.bubbleEnabled).onChange(async (v) => {
+      s.bubbleEnabled = v;
+      await redraw();
+    }));
+    new import_obsidian3.Setting(el).setName("\uB9D0\uD48D\uC120\uC744 \uBCF4\uC5EC \uC904 \uD3F4\uB354").setDesc("\uCCB4\uD06C\uD55C \uD3F4\uB354\uC758 \uCE74\uD1A1 \uB178\uD2B8\uB9CC \uB9D0\uD48D\uC120\uC73C\uB85C \uBCF4\uC5EC \uC90D\uB2C8\uB2E4. \uC544\uBB34 \uD3F4\uB354\uB3C4 \uACE0\uB974\uC9C0 \uC54A\uC73C\uBA74 \uD0A4\uBA54\uB77C \uCE74\uD1A1 \uB178\uD2B8 \uC804\uBD80\uC5D0 \uBCF4\uC5EC \uC90D\uB2C8\uB2E4.");
+    this.tree(el, "bubble", this.expandedBubble, {
+      selected: s.bubbleFolders,
+      deep: s.bubbleDeep,
+      off: s.bubbleOff,
+      onChange: async (sel, deep, off) => {
+        s.bubbleFolders = sel;
+        s.bubbleDeep = deep;
+        s.bubbleOff = off;
+        await redraw();
+      }
+    });
+    new import_obsidian3.Setting(el).setName("\uC774\uB984").setDesc("\uCCB4\uD06C\uD55C \uB9D0\uB9CC \uB9D0\uD48D\uC120\xB7\uAC80\uC0C9\uC5D0\uC11C \uD654\uC790\uB85C \uBD05\uB2C8\uB2E4. \uCE74\uD1A1\uC744 \uAC00\uC838\uC624\uBA74 \uADF8 \uB300\uD654\uC758 \uC774\uB984\uC774 \uC790\uB3D9\uC73C\uB85C \uCCB4\uD06C\uB429\uB2C8\uB2E4. \uC544\uBB34\uAC83\uB3C4 \uCCB4\uD06C\uD558\uC9C0 \uC54A\uC73C\uBA74 \uD0A4\uBA54\uB77C\uAC00 \uC54C\uC544\uC11C \uD310\uB2E8\uD569\uB2C8\uB2E4. \uBAA9\uB85D\uC740 \uCE74\uD1A1 \uB178\uD2B8\uC5D0\uC11C \uC904 \uB9E8 \uC55E\uC5D0 '\u2026: '\uB85C \uB098\uC628 \uB9D0\uC785\uB2C8\uB2E4(\uB9CE\uC774 \uB098\uC628 \uC21C).");
+    this.nameChecklist(el);
+    new import_obsidian3.Setting(el).setName("\uB0B4 \uC774\uB984").setDesc("\uC774 \uC774\uB984\uC758 \uB9D0\uC740 \uC624\uB978\uCABD\uC5D0, \uB098\uBA38\uC9C0\uB294 \uC67C\uCABD\uC5D0 \uB193\uC2B5\uB2C8\uB2E4.").addDropdown((d) => {
+      const names = pl.chatIndex.speakers;
+      d.addOption("", "(\uACE0\uB974\uC9C0 \uC54A\uC74C)");
+      for (const n of names) d.addOption(n, n);
+      if (s.bubbleMyName && !names.includes(s.bubbleMyName)) d.addOption(s.bubbleMyName, s.bubbleMyName);
+      d.setValue(s.bubbleMyName).onChange(async (v) => {
+        s.bubbleMyName = v;
+        await redraw();
+      });
+      if (names.length === 0) pl.chatIndex.load().then(() => {
+        if (pl.chatIndex.speakers.length) this.refresh();
+      });
+    });
+    const colorSetting = (name, cssVar, get, set) => {
+      const st = new import_obsidian3.Setting(el).setName(name).setDesc(get() ? "\uC9C1\uC811 \uACE0\uB978 \uC0C9" : "\uD14C\uB9C8 \uAE30\uBCF8\uC0C9");
+      st.addColorPicker((c) => c.setValue(get() || themeHex(cssVar)).onChange(async (v) => {
+        set(v);
+        st.setDesc("\uC9C1\uC811 \uACE0\uB978 \uC0C9");
+        await redraw();
+      }));
+      st.addExtraButton((b) => b.setIcon("rotate-ccw").setTooltip("\uD14C\uB9C8 \uAE30\uBCF8\uC0C9\uC73C\uB85C").onClick(async () => {
+        set("");
+        await redraw();
+        this.refreshSoon();
+      }));
+    };
+    colorSetting("\uB0B4 \uB9D0\uD48D\uC120 \uC0C9", "--interactive-accent", () => s.bubbleMineColor, (v) => s.bubbleMineColor = v);
+    colorSetting("\uC0C1\uB300 \uB9D0\uD48D\uC120 \uC0C9", "--background-secondary-alt", () => s.bubbleOtherColor, (v) => s.bubbleOtherColor = v);
+    new import_obsidian3.Setting(el).setName("\uCE74\uD1A1 \uB178\uD2B8\uB294 \uC77D\uAE30 \uBAA8\uB4DC\uB85C \uC5F4\uAE30").setDesc("\uB9D0\uD48D\uC120\uC744 \uBCF4\uC5EC \uC904 \uCE74\uD1A1 \uB178\uD2B8\uB97C \uC5F4\uBA74 \uBC14\uB85C \uC77D\uAE30 \uBAA8\uB4DC\uB85C \uC5FD\uB2C8\uB2E4. \uACE0\uCE58\uB824\uBA74 Ctrl+E\uB85C \uC4F0\uAE30 \uBAA8\uB4DC\uB85C \uBC14\uAFB8\uBA74 \uB429\uB2C8\uB2E4.").addToggle((t) => t.setValue(s.bubbleOpenReading).onChange(async (v) => {
+      s.bubbleOpenReading = v;
+      await save();
+    }));
+    new import_obsidian3.Setting(el).setName("\uAC80\uC0C9").setHeading().addButton((b) => b.setButtonText("\uAC80\uC0C9 \uCC3D \uC5F4\uAE30").setCta().onClick(() => {
+      pl.closeSettings();
+      pl.openSearch();
+    }));
+    el.createEl("p", {
+      cls: "setting-item-description",
+      text: "\uC624\uB978\uCABD \uC0AC\uC774\uB4DC\uBC14\uC5D0 \uAC80\uC0C9 \uCC3D\uC744 \uC5FD\uB2C8\uB2E4. \uB744\uC5B4 \uC4F4 \uB0B1\uB9D0\uC774 \uBAA8\uB450 \uB4E4\uC5B4\uAC04 \uB9D0\uD48D\uC120(\uD0A4\uBA54\uB77C\uAC00 \uC4F0\uC9C0 \uC54A\uC740 \uAE00\uC740 \uC904)\uC744 \uCC3E\uACE0, \uB0B1\uB9D0\uB9C8\uB2E4 \uB744\uC5B4\uC4F0\uAE30\uB294 \uBB34\uC2DC\uD569\uB2C8\uB2E4. \uD3F4\uB354\xB7\uD654\uC790\xB7\uAE30\uAC04\uC73C\uB85C \uC881\uD790 \uC218 \uC788\uACE0, \uCD5C\uADFC \uAC83\uBD80\uD130 \uBCF4\uC5EC \uC90D\uB2C8\uB2E4."
+    });
+  }
+  deleteTab(el, save) {
+    const pl = this.plugin;
+    const s = pl.settings;
+    new import_obsidian3.Setting(el).setName("\uC0AD\uC81C").setHeading();
+    new import_obsidian3.Setting(el).setName("\uBC31\uB9C1\uD06C \uC9C0\uC6B0\uAE30").setDesc("'\uB9C1\uD06C\uB97C \uB2EC \uAE00 \uD3F4\uB354'\uC5D0\uC11C \uD0A4\uBA54\uB77C\uAC00 \uAC74 \uB9C1\uD06C\uB9CC \uC9C0\uC6C1\uB2C8\uB2E4. \uC190\uC73C\uB85C \uAC74 \uB9C1\uD06C\uB294 \uADF8\uB300\uB85C \uB461\uB2C8\uB2E4.").addButton((b) => b.setButtonText("\uC9C0\uC6B0\uAE30").setWarning().onClick(() => pl.removeLinks()));
+    new import_obsidian3.Setting(el).setName("\uC778\uB371\uC2A4 \uC9C0\uC6B0\uAE30").setDesc("'\uC778\uB371\uC2A4\uB97C \uB9CC\uB4E4 \uD3F4\uB354'\uC5D0\uC11C \uD0A4\uBA54\uB77C\uAC00 \uB9CC\uB4E0 \uC778\uB371\uC2A4\uB9CC \uD734\uC9C0\uD1B5\uC73C\uB85C \uBCF4\uB0C5\uB2C8\uB2E4.").addButton((b) => b.setButtonText("\uC9C0\uC6B0\uAE30").setWarning().onClick(() => pl.removeIndex()));
+    new import_obsidian3.Setting(el).setName("\uD0A4\uBA54\uB77C\uAC00 \uB9CC\uB4E0 \uCE74\uD1A1 \uC9C0\uC6B0\uAE30").setDesc("\uACE0\uB978 \uD3F4\uB354\uC5D0\uC11C \uD0A4\uBA54\uB77C\uAC00 \uC800\uC7A5\uD55C \uCE74\uD1A1 \uD30C\uC77C\uC744 \uBAA8\uB450 \uD734\uC9C0\uD1B5\uC73C\uB85C \uBCF4\uB0C5\uB2C8\uB2E4. \uC704\uD0A4\uB9C1\uD06C\uB97C \uAC78\uC5B4 \uB454 \uD30C\uC77C\uB3C4 \uC9C0\uC6CC\uC9D1\uB2C8\uB2E4. \uC190\uC73C\uB85C \uB9CC\uB4E0 \uAE00\uC740 \uAC74\uB4DC\uB9AC\uC9C0 \uC54A\uC2B5\uB2C8\uB2E4.").addButton((b) => b.setButtonText("\uC9C0\uC6B0\uAE30").setWarning().onClick(() => pl.pickDeleteKakao()));
+    this.tree(el, "kakaoDel", this.expandedKakaoDel, {
+      selected: s.kakaoDelFolders,
+      deep: s.kakaoDelDeep,
+      off: s.kakaoDelOff,
+      onChange: async (sel, deep, off) => {
+        s.kakaoDelFolders = sel;
+        s.kakaoDelDeep = deep;
+        s.kakaoDelOff = off;
+        await save();
+      }
+    });
+    new import_obsidian3.Setting(el).setName("\uC5C5\uB370\uC774\uD2B8").setDesc("\uD0A4\uBA54\uB77C \uD138\uAC08\uC774 \uC2DC\uAE30(\uC5C5\uB370\uC774\uD2B8 \uC774\uD6C4)\uC5D0 \uB20C\uB7EC \uC8FC\uC2ED\uC2DC\uC624.").addButton((b) => b.setButtonText("\uC5C5\uB370\uC774\uD2B8").onClick(() => pl.runUpdate()));
+  }
+  /** 체크 바꾼 직후 다른 칸(제외 노트 목록 등)도 맞춰 다시 그리기 */
+  refreshSoon() {
+    const top = this.containerEl.scrollTop;
+    this.display();
+    this.containerEl.scrollTop = top;
+  }
+};
+function themeHex(cssVar) {
+  const el = document.body.createDiv();
+  el.style.color = `var(${cssVar})`;
+  const rgb = getComputedStyle(el).color;
+  el.remove();
+  const m = /rgba?\((\d+),\s*(\d+),\s*(\d+)/.exec(rgb);
+  if (!m) return "#888888";
+  return "#" + [m[1], m[2], m[3]].map((x) => (+x).toString(16).padStart(2, "0")).join("");
+}
