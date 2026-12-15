@@ -168,7 +168,9 @@
   color: var(--mk-name, var(--text-muted));
   margin: 6px 0 2px 2px;
 }
+/* position: relative는 미믹 말풍선과 같게: 테마가 말풍선 위에 ::after로 테두리·무늬를 얹으면(inset: 0) 말풍선에 맞춰지도록 */
 .chimaera-bubble {
+  position: relative;
   padding: 6px 10px;
   border-radius: 10px;
   line-height: var(--line-height-normal);
