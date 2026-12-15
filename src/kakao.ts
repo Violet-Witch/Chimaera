@@ -30,8 +30,8 @@ const MOBILE_STAMP: Record<"mobile-ko" | "mobile-ios" | "mobile-en", RegExp> = {
 	"mobile-ios": /^(\d{4})\. (\d{1,2})\. (\d{1,2})\. (?:오전|오후) \d{1,2}:\d{2}/,
 	"mobile-en": new RegExp(`^(\\d{1,2}) ${MONTH_NAMES} (\\d{4}) at \\d{1,2}:\\d{2} ?[ap]\\.?m\\.?`, "i"),
 };
-// 밴드 채팅: 머리글 없이 한 줄에 "2026년 12월 14일 21:51:보라:음" (24시간). 사진·파일은 "사진을 보냈습니다." 같은 글자로 남음
-const BAND_LINE = /^(\d{4})년 (\d{1,2})월 (\d{1,2})일 \d{1,2}:\d{2}:(.+?):(.*)$/;
+// 밴드 채팅: 머리글 없이 한 줄에 "2026년 12월 14일 21:51:보라:음" (24시간) 또는 "2024년 12월 2일 오후 4:08:편의점:좋지~". 사진·파일은 "사진을 보냈습니다." 같은 글자로 남음
+const BAND_LINE = /^(\d{4})년 (\d{1,2})월 (\d{1,2})일 (?:(?:오전|오후) )?\d{1,2}:\d{2}:(.+?):(.*)$/;
 
 // 아이폰 날짜 바뀌는 줄
 const IOS_DAY_LINE = /^\d{4}년 \d{1,2}월 \d{1,2}일 \S+요일$/;
@@ -79,8 +79,9 @@ export function detectFormat(head: string): KakaoFormat | null {
 	const lines = head.replace(/^﻿/, "").replace(/\r\n?/g, "\n").split("\n").slice(0, 400);
 	const score: Record<KakaoFormat, number> = { "mobile-ko": 0, "mobile-ios": 0, "mobile-en": 0, "pc-ko": 0, "pc-en": 0, band: 0 };
 	for (const l of lines) {
+		// 오전·오후 붙은 밴드 줄은 카톡 안드로이드 날짜 모양과도 맞아서 밴드로만 셈
+		if (BAND_LINE.test(l)) { score.band++; continue; }
 		for (const f of ["mobile-ko", "mobile-ios", "mobile-en"] as const) if (MOBILE_STAMP[f].test(l)) score[f]++;
-		if (BAND_LINE.test(l)) score.band++;
 		for (const f of ["pc-ko", "pc-en"] as const) {
 			if (PC_SEPARATOR[f].test(l)) score[f] += 2;
 			if (PC_MESSAGE[f].test(l)) score[f]++;

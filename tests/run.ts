@@ -284,6 +284,10 @@ async function plugin() {
 			const shot = "2026년 12월 14일 21:53:보라:메세지 삭제함\r\n2026년 12월 14일 21:59:보라:으아\r\n두줄\r\n메세지\r\n";
 			const sm = parseKakao(shot);
 			check("밴드: 세 줄 메시지 (실제 내보낸 파일 모양)", sm.length === 2 && sm[0].content === "메세지 삭제함" && sm[1].content === "으아\n두줄\n메세지", JSON.stringify(sm));
+			const ampm = "2024년 12월 2일 오후 4:08:편의점:좋지~\r\n2024년 12월 3일 오전 9:01:보라:응\r\n이어진 줄\r\n";
+			check("밴드 오전·오후 양식 알아봄", detectFormat(ampm) === "band");
+			const am = parseKakao(ampm);
+			check("밴드 오전·오후: 메시지·이름·날짜", am.length === 2 && am[0].sender === "편의점" && am[0].content === "좋지~" && am[0].day === 2 && am[1].sender === "보라" && am[1].content === "응\n이어진 줄" && am[1].day === 3, JSON.stringify(am));
 			check("밴드가 카톡 안드로이드로 읽히지 않음", detectFormat("2020년 2월 18일 오후 8:15, 홍길동 : 언닝\n") === "mobile-ko");
 		}
 
