@@ -1,0 +1,463 @@
+.chimaera-tree {
+  border: 1px solid var(--background-modifier-border);
+  border-radius: var(--radius-m);
+  margin: 0 0 var(--size-4-4);
+  overflow: hidden;
+}
+.chimaera-search {
+  width: 100%;
+  border: none !important;
+  border-bottom: 1px solid var(--background-modifier-border) !important;
+  border-radius: 0 !important;
+  padding: var(--size-4-2) var(--size-4-3) !important;
+  font-size: var(--font-ui-small);
+  background: transparent;
+}
+.chimaera-tree-list {
+  max-height: 260px;
+  overflow-y: auto;
+  padding: var(--size-4-1) var(--size-4-2);
+}
+.chimaera-row {
+  display: flex;
+  align-items: center;
+  gap: var(--size-4-2);
+  padding: 3px 0;
+  font-size: var(--font-ui-small);
+}
+.chimaera-arrow {
+  width: 14px;
+  flex: none;
+  text-align: center;
+  color: var(--text-muted);
+}
+.chimaera-arrow.is-clickable {
+  cursor: pointer;
+}
+.chimaera-arrow.is-clickable:hover {
+  color: var(--text-normal);
+}
+.chimaera-label {
+  display: flex;
+  align-items: center;
+  gap: var(--size-4-2);
+  cursor: pointer;
+  min-width: 0;
+}
+.chimaera-label span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.chimaera-badge {
+  font-size: var(--font-ui-smaller);
+  color: var(--text-faint);
+  white-space: nowrap;
+}
+.chimaera-deep {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  font-size: var(--font-ui-smaller);
+  color: var(--text-muted);
+  cursor: pointer;
+  white-space: nowrap;
+}
+.chimaera-empty {
+  padding: var(--size-4-2);
+  font-size: var(--font-ui-small);
+  color: var(--text-faint);
+}
+.chimaera-preview {
+  margin: 0 0 var(--size-4-3);
+}
+.chimaera-drop {
+  border: 2px dashed var(--background-modifier-border);
+  border-radius: 10px;
+  padding: 40px 16px;
+  text-align: center;
+  color: var(--text-muted);
+  margin: 8px 0 16px;
+}
+.chimaera-drop.is-over {
+  border-color: var(--interactive-accent);
+  color: var(--text-normal);
+  background: var(--background-modifier-hover);
+}
+.chimaera-file {
+  width: 100%;
+}
+.chimaera-error {
+  color: var(--text-error);
+}
+/* 카톡 가져오기 창의 사용 안내 */
+.chimaera-warning {
+  color: var(--text-warning);
+  font-size: var(--font-ui-small);
+}
+/* 링크 없는 글 목록 창 */
+.chimaera-file-list {
+  max-height: 60vh;
+  overflow-y: auto;
+  padding: var(--size-4-1) var(--size-4-2);
+}
+.chimaera-file-link {
+  cursor: pointer;
+}
+/* 보라(실행)는 원래 밝아서 조금만, 빨강(경고)은 원래 진해서 더
+   옵시디언 1.14는 setWarning()이 mod-warning 대신 "mod-destructive mod-cta"를 붙임.
+   그래서 보라는 mod-destructive 아닌 mod-cta만, 빨강은 mod-destructive(옛 버전은 mod-warning)로 잡음 */
+.chimaera-settings button.mod-cta:not(.mod-destructive):hover,
+.chimaera-modal button.mod-cta:not(.mod-destructive):hover {
+  filter: brightness(1.1);
+}
+.chimaera-settings button.mod-destructive:hover,
+.chimaera-modal button.mod-destructive:hover,
+.chimaera-settings button.mod-warning:hover,
+.chimaera-modal button.mod-warning:hover {
+  filter: brightness(1.4);
+}
+.chimaera-progress {
+  margin-top: 4px;
+  font-size: var(--font-ui-smaller);
+  opacity: .8;
+}
+.chimaera-stop {
+  margin-top: 6px;
+}
+/* 키메라가 속성에 적어 두는 표시(chimaera-…)는 속성 칸에서 숨김.
+   키메라 속성밖에 없는 글은 속성 칸 자체를 숨김(빈 '속성' 칸만 덩그러니 보이지 않게) */
+.metadata-property[data-property-key^="chimaera-"] {
+  display: none;
+}
+/* 라이브 프리뷰는 옵시디언 규칙(.markdown-source-view.is-live-preview.show-properties .metadata-container:not(.mod-error))이
+   더 구체적이라 그대로 두면 빈 칸이 보임 → 같은 앞부분을 붙여 이김 */
+.metadata-container:not(:has(.metadata-property:not([data-property-key^="chimaera-"]))),
+.markdown-source-view.is-live-preview.show-properties .metadata-container:not(.mod-error):not(:has(.metadata-property:not([data-property-key^="chimaera-"]))),
+.markdown-preview-view .metadata-container:not(.mod-error):not(:has(.metadata-property:not([data-property-key^="chimaera-"]))) {
+  display: none;
+}
+
+/* ── 말풍선 보기 (1.4.0) ── 테마 기본색을 따르고, 설정에서 고른 색은 .chimaera-chat에 변수로 들어옴 */
+.chimaera-chat {
+  --chimaera-mine-bg: var(--interactive-accent);
+  --chimaera-mine-fg: var(--text-on-accent);
+  --chimaera-other-bg: var(--background-secondary-alt);
+  --chimaera-other-fg: var(--text-normal);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 0 0 var(--p-spacing);
+}
+.chimaera-msg {
+  display: flex;
+  flex-direction: column;
+  max-width: 78%;
+}
+.chimaera-msg.is-other {
+  align-self: flex-start;
+  align-items: flex-start;
+}
+.chimaera-msg.is-mine {
+  align-self: flex-end;
+  align-items: flex-end;
+}
+.chimaera-msg-name {
+  font-size: var(--font-ui-smaller);
+  color: var(--text-muted);
+  margin: 6px 0 2px 2px;
+}
+.chimaera-bubble {
+  padding: 6px 10px;
+  border-radius: 10px;
+  line-height: var(--line-height-normal);
+  overflow-wrap: anywhere;
+  background: var(--chimaera-other-bg);
+  color: var(--chimaera-other-fg);
+}
+.chimaera-msg.is-mine .chimaera-bubble {
+  background: var(--chimaera-mine-bg);
+  color: var(--chimaera-mine-fg);
+}
+.chimaera-msg.is-mine .chimaera-bubble a {
+  color: inherit;
+  text-decoration: underline;
+}
+.chimaera-chat-day,
+.chimaera-chat-month {
+  align-self: center;
+  margin: 10px 0 4px;
+  padding: 2px 10px;
+  border-radius: 10px;
+  font-size: var(--font-ui-smaller);
+  color: var(--text-muted);
+  background: var(--background-modifier-hover);
+}
+.chimaera-chat-month {
+  font-weight: var(--font-semibold);
+}
+.chimaera-chat-plain {
+  color: var(--text-muted);
+}
+.chimaera-flash {
+  animation: chimaera-flash 1.6s ease-out;
+}
+@keyframes chimaera-flash {
+  0%, 40% { box-shadow: 0 0 0 3px var(--text-highlight-bg); }
+  100% { box-shadow: 0 0 0 3px transparent; }
+}
+
+/* ── 키메라 검색 창 ── */
+.chimaera-search-view {
+  padding: 0 !important;
+}
+.chimaera-sv-top {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--background-secondary);
+  padding: var(--size-4-2) var(--size-4-3);
+  border-bottom: 1px solid var(--background-modifier-border);
+}
+.chimaera-sv-input {
+  width: 100%;
+}
+.chimaera-sv-cond {
+  margin-top: var(--size-4-2);
+  font-size: var(--font-ui-small);
+}
+.chimaera-sv-cond summary {
+  cursor: pointer;
+  color: var(--text-muted);
+}
+.chimaera-sv-cond-body {
+  padding-top: var(--size-4-2);
+}
+.chimaera-sv-cond-body .chimaera-tree {
+  margin-bottom: var(--size-4-2);
+}
+.chimaera-sv-cond-body .chimaera-tree-list {
+  max-height: 180px;
+}
+.chimaera-sv-label {
+  color: var(--text-muted);
+  font-size: var(--font-ui-smaller);
+  margin: var(--size-4-2) 0 var(--size-4-1);
+}
+.chimaera-sv-speaker {
+  width: 100%;
+}
+.chimaera-sv-dates {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--size-4-1);
+}
+.chimaera-sv-dates input {
+  flex: 1 1 110px;
+  min-width: 0;
+}
+.chimaera-sv-count {
+  padding: var(--size-4-2) var(--size-4-3) 0;
+  font-size: var(--font-ui-smaller);
+  color: var(--text-muted);
+}
+.chimaera-sv-list {
+  padding: var(--size-4-1) var(--size-4-2) var(--size-4-4);
+}
+.chimaera-sv-item {
+  padding: var(--size-4-2);
+  border-radius: var(--radius-s);
+  cursor: pointer;
+}
+.chimaera-sv-item:hover {
+  background: var(--background-modifier-hover);
+}
+.chimaera-sv-meta {
+  display: flex;
+  gap: var(--size-4-2);
+  font-size: var(--font-ui-smaller);
+  color: var(--text-muted);
+  margin-bottom: 2px;
+}
+.chimaera-sv-who {
+  font-weight: var(--font-semibold);
+  color: var(--text-normal);
+}
+.chimaera-sv-file {
+  margin-left: auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.chimaera-sv-preview {
+  font-size: var(--font-ui-small);
+  overflow-wrap: anywhere;
+}
+.chimaera-sv-preview mark {
+  background: var(--text-highlight-bg);
+  color: inherit;
+}
+.chimaera-sv-more {
+  width: 100%;
+  margin-top: var(--size-4-2);
+}
+/* 검색에서 데려올 때 옵시디언은 문단 전체를 칠함 → 말풍선 구간에서는 끄고 그 말풍선만 칠함 */
+.is-flashing:has(> .chimaera-chat) {
+  background-color: transparent !important;
+}
+.chimaera-sv-others {
+  display: flex;
+  align-items: center;
+  gap: var(--size-4-2);
+  margin-top: var(--size-4-3);
+  cursor: pointer;
+}
+/* 2.2.0 채팅방 노트('키메라 채팅방.md')는 파일 탐색기에서 가림. 노트 이름은 src/rooms.ts ROOM_NOTE와 같아야 함
+   설정 '파일 탐색기에서 채팅방 노트 숨기기'(기기마다, 기본 켬)를 켜면 body에 chimaera-hide-rooms가 붙음 */
+body.chimaera-hide-rooms .nav-file:has(> .nav-file-title[data-path$="/키메라 채팅방.md"]),
+body.chimaera-hide-rooms .nav-file:has(> .nav-file-title[data-path="키메라 채팅방.md"]),
+body.chimaera-hide-rooms .nav-file-title[data-path$="/키메라 채팅방.md"],
+body.chimaera-hide-rooms .nav-file-title[data-path="키메라 채팅방.md"] {
+  display: none;
+}
+.chimaera-room-box {
+  margin: 0 0 var(--size-4-4) var(--size-4-4);
+  padding-left: var(--size-4-3);
+  border-left: 2px solid var(--background-modifier-border);
+}
+/* 2.2.0 메시지 단위 블록: 메시지마다 따로 그려지므로 문단 여백 대신 말풍선 사이 간격만 */
+.chimaera-chat.is-block {
+  margin-bottom: 4px;
+}
+/* 모바일: 말풍선을 길게 누르면 글자 선택 대신 키메라 메뉴 */
+body.is-mobile .chimaera-bubble {
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+}
+/* 빈 줄로 나뉜 긴 메시지: 문단 조각들을 한 말풍선처럼 붙임 */
+.chimaera-chat.is-continued {
+  margin-bottom: 0;
+}
+.chimaera-msg.is-joined {
+  width: 78%;
+}
+.chimaera-msg.is-joined .chimaera-bubble {
+  box-sizing: border-box;
+  width: 100%;
+}
+.chimaera-msg.is-join-bottom .chimaera-bubble {
+  border-bottom-left-radius: 0;
+  border-bottom-right-radius: 0;
+  padding-bottom: calc(6px + 0.5em);
+}
+.chimaera-msg.is-join-top .chimaera-bubble {
+  border-top-left-radius: 0;
+  border-top-right-radius: 0;
+  padding-top: calc(6px + 0.5em);
+}
+
+/* ── 설정 탭 (2.1.0) */
+/* 2.4.1: 한 줄로 고정 (넘치면 옆으로 밀어서 봄, 스크롤바는 숨김). 폰에서는 간격·글자를 줄여 대개 한 줄에 다 들어감 */
+.chimaera-tabs {
+  display: flex;
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  scrollbar-width: none;
+  gap: var(--size-4-1);
+  border-bottom: 1px solid var(--background-modifier-border);
+  margin-bottom: var(--size-4-3);
+}
+.chimaera-tabs::-webkit-scrollbar {
+  display: none;
+}
+.chimaera-tab {
+  flex-shrink: 0;
+  white-space: nowrap;
+  background: transparent !important;
+  box-shadow: none !important;
+  border: none;
+  border-bottom: 2px solid transparent;
+  border-radius: 0;
+  padding: var(--size-4-2) var(--size-4-3);
+  color: var(--text-muted);
+  cursor: pointer;
+}
+body.is-phone .chimaera-tabs {
+  gap: 0;
+}
+body.is-phone .chimaera-tab {
+  padding: var(--size-4-2) var(--size-4-2);
+  font-size: var(--font-ui-small);
+}
+.chimaera-tab:hover {
+  color: var(--text-normal);
+}
+.chimaera-tab.is-active {
+  color: var(--text-normal);
+  border-bottom-color: var(--interactive-accent);
+  font-weight: var(--font-semibold);
+}
+
+/* 접어 둔 폴더 트리 */
+.chimaera-fold {
+  margin: 0 0 var(--size-4-4);
+}
+.chimaera-fold-head {
+  display: inline-block;
+  padding: var(--size-4-1) var(--size-4-2);
+  border-radius: var(--radius-s);
+  font-size: var(--font-ui-small);
+  color: var(--text-muted);
+  cursor: pointer;
+}
+.chimaera-fold-head:hover {
+  color: var(--text-normal);
+  background: var(--background-modifier-hover);
+}
+.chimaera-fold-body .chimaera-tree {
+  margin: var(--size-4-1) 0 0;
+}
+/* 2.3.0 책갈피에 넣기 창: 폰에서 자판이 올라와 있을 때만(is-keyboard, main.ts fitKeyboard) 아래 시트 대신 위에 띄우고
+   높이를 자판 뺀 화면에 맞춤 (자판에 칸이 가려지지 않게). 자판이 없으면 옵시디언 기본 자리.
+   2.3.2: 노치·상태 표시줄(safe-area) 밑으로 들어가지 않게, dvh를 모르는 옛 웹뷰는 vh로 */
+body.is-mobile .modal-container.chimaera-bookmark-container.is-keyboard {
+  align-items: flex-start;
+  justify-content: center;
+}
+body.is-mobile .modal-container.chimaera-bookmark-container.is-keyboard .modal.chimaera-bookmark-modal {
+  position: relative;
+  inset: auto;
+  height: auto;
+  min-height: 0;
+  margin-top: calc(var(--chimaera-vv-top, 0px) + env(safe-area-inset-top, 0px) + var(--size-4-2));
+  max-height: calc(var(--chimaera-vv-h, 100vh) - env(safe-area-inset-top, 0px) - var(--size-4-4));
+  max-height: calc(var(--chimaera-vv-h, 100dvh) - env(safe-area-inset-top, 0px) - var(--size-4-4));
+  overflow-y: auto;
+  border-radius: var(--modal-radius, 12px);
+}
+body.is-phone .chimaera-bookmark-modal .setting-item-description {
+  display: none;
+}
+/* 3.0.0 예시 말풍선 코드블록(```chimaera-chat): 설명 사이에 들어가게 작게 */
+.chimaera-chat.is-example {
+  font-size: 0.85em;
+  gap: 3px;
+  max-width: 420px;
+  margin: var(--size-4-2) 0 var(--size-4-4);
+  padding: var(--size-4-3);
+  border-radius: var(--radius-m);
+  background: var(--background-secondary);
+}
+.chimaera-chat.is-example .chimaera-bubble {
+  padding: 4px 9px;
+}
+.chimaera-chat.is-example .chimaera-msg-name {
+  margin: 4px 0 1px 2px;
+}
+.chimaera-chat.is-example .chimaera-chat-day,
+.chimaera-chat.is-example .chimaera-chat-month {
+  margin: 4px 0 2px;
+}
