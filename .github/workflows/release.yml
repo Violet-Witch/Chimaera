@@ -55,4 +55,4 @@ jobs:
           gh release create "$V" $files \
             --target "$GITHUB_SHA" \
             --title "$V" \
-            --generate-notes
+            --notes "."
