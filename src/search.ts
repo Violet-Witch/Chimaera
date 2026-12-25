@@ -57,17 +57,59 @@ export function tokenRegex(toks: string[]): RegExp | null {
 	return new RegExp(parts.join("|"), "gi");
 }
 
+/** 노트 하나의 본문. 검색할 때만 읽어 둠 */
 interface Cached {
 	mtime: number;
 	text: string;
-	kakao: boolean;
 	norm: string; // 파일 전체 비교용 (먼저 거르기)
 	units?: Unit[];
 	unitsKnown?: number; // units를 만들 때의 known 판 번호
 }
 
-/** 파일 내용을 들고 있다가 바뀐 것만 다시 읽음 */
+/** 노트 하나의 요약. 본문 없이 화자 목록을 만들 수 있을 만큼만 */
+interface Stat {
+	mtime: number;
+	size: number;
+	kakao: boolean;
+	counts: [string, number][]; // 이름 후보와 나온 횟수 (카톡 노트만)
+}
+
+/** 요약을 기기에 남겨 두는 곳 */
+export interface StatStore {
+	load(): unknown;
+	save(data: unknown): void;
+}
+
+/** 이름 세는 방법(countNames)이나 카톡 노트 판정이 바뀌면 올림. 남겨 둔 요약을 버리고 다시 셈 */
+const STAT_VERSION = 1;
+
+/** 남겨 둔 요약 읽기. 모양이 이상한 것은 뺌 */
+function readStats(data: unknown): Map<string, Stat> {
+	const out = new Map<string, Stat>();
+	const d = data as { v?: unknown; files?: unknown } | null;
+	if (!d || typeof d !== "object" || d.v !== STAT_VERSION || !Array.isArray(d.files)) return out;
+	for (const x of d.files) {
+		if (!Array.isArray(x)) continue;
+		const [path, mtime, size, counts] = x;
+		if (typeof path !== "string" || typeof mtime !== "number" || typeof size !== "number") continue;
+		if (counts !== null && !(Array.isArray(counts) && counts.every((c) => Array.isArray(c) && typeof c[0] === "string" && typeof c[1] === "number"))) continue;
+		out.set(path, { mtime, size, kakao: counts !== null, counts: counts ?? [] });
+	}
+	return out;
+}
+
+/** 오래 걸리는 일을 잘게 나눔: 쉬지 않고 10ms 넘게 일했으면 화면에 차례를 넘김 */
+function pacer(): () => Promise<void> | undefined {
+	let since = performance.now();
+	return () => {
+		if (performance.now() - since < 10) return undefined;
+		return new Promise<void>((r) => setTimeout(r, 0)).then(() => { since = performance.now(); });
+	};
+}
+
+/** 노트마다 이름 수를 세어 두고 바뀐 노트만 다시 셈. 본문은 검색할 때만 읽음 */
 export class ChatIndex {
+	private stats = new Map<string, Stat>();
 	private files = new Map<string, Cached>();
 	private knownSet = new Set<string>();
 	private knownList: string[] = [];
@@ -76,9 +118,10 @@ export class ChatIndex {
 	private loading: Promise<void> | null = null;
 	private namesSig = "";
 	private candList: [string, number][] = [];
+	private restored = false;
 
 	/** names: 설정의 '이름' 목록 (비면 키메라가 판단) */
-	constructor(private app: App, private names: () => ReadonlySet<string> = () => new Set(), private me: () => string = () => "") {}
+	constructor(private app: App, private names: () => ReadonlySet<string> = () => new Set(), private me: () => string = () => "", private store?: StatStore) {}
 
 	/** 그 말의 화자. 이름 없이 쓴 답장(화자 "")은 내 이름으로 (내 이름이 없으면 화자 없음) */
 	private who(u: Unit): string | null {
@@ -92,11 +135,12 @@ export class ChatIndex {
 
 	/** 키메라 카톡 노트인지 (읽어 둔 것 기준, 옛 주석 표시 포함). 아직 안 읽었으면 null */
 	isKakao(path: string): boolean | null {
-		return this.files.get(path)?.kakao ?? null;
+		return this.stats.get(path)?.kakao ?? null;
 	}
 
 	forget(path: string) {
-		const c = this.files.get(path);
+		const c = this.stats.get(path);
+		this.stats.delete(path);
 		this.files.delete(path);
 		if (!c || c.kakao) this.knownDirty = true;
 	}
@@ -110,53 +154,85 @@ export class ChatIndex {
 		return this.knownList;
 	}
 
-	/** 바뀐 파일 다시 읽기 */
+	/** 바뀐 노트의 이름 수 다시 세기 */
 	load(): Promise<void> {
 		if (!this.loading) this.loading = this.doLoad().finally(() => (this.loading = null));
 		return this.loading;
 	}
 
 	private async doLoad() {
+		if (!this.restored) {
+			this.restored = true;
+			this.stats = readStats(this.store?.load());
+		}
 		const live = new Set<string>();
-		let n = 0;
+		const rest = pacer();
+		let changed = false;
 		for (const f of this.app.vault.getMarkdownFiles()) {
 			live.add(f.path);
-			const c = this.files.get(f.path);
+			const c = this.stats.get(f.path);
 			const mtime = f.stat?.mtime ?? 0;
-			if (c && c.mtime === mtime) continue;
+			const size = f.stat?.size ?? 0;
+			if (c && c.mtime === mtime && c.size === size) continue;
 			const text = await this.app.vault.cachedRead(f);
 			const kakao = isKakaoFile(text);
 			if (kakao || c?.kakao) this.knownDirty = true;
-			this.files.set(f.path, { mtime, text, kakao, norm: norm(visible(text)) });
-			if (++n % 200 === 0) await new Promise((r) => setTimeout(r, 0));
+			this.stats.set(f.path, { mtime, size, kakao, counts: kakao ? [...countNames(splitFrontmatter(text).body.split("\n"))] : [] });
+			changed = true;
+			await rest();
 		}
-		for (const p of [...this.files.keys()]) if (!live.has(p)) this.forget(p);
+		for (const p of [...this.stats.keys()]) {
+			if (live.has(p)) continue;
+			this.forget(p);
+			changed = true;
+		}
 		const names = this.names();
 		const sig = [...names].join("|");
-		if (sig !== this.namesSig) {
+		const renamed = sig !== this.namesSig;
+		if (renamed) {
 			this.namesSig = sig;
 			this.knownDirty = true;
 		}
 		if (this.knownDirty) {
 			const total = new Map<string, number>();
-			for (const c of this.files.values()) {
-				if (!c.kakao) continue;
-				for (const [k, v] of countNames(splitFrontmatter(c.text).body.split("\n"))) total.set(k, (total.get(k) ?? 0) + v);
-			}
+			for (const c of this.stats.values()) for (const [k, v] of c.counts) total.set(k, (total.get(k) ?? 0) + v);
 			this.candList = [...total].sort((a, b) => b[1] - a[1]);
 			// 이름 목록이 있으면 그것만 (많이 나온 순, 노트에 아직 없는 이름은 뒤에). 없으면 두 번 이상 나온 말
 			this.knownList = names.size
 				? [...names].sort((a, b) => (total.get(b) ?? 0) - (total.get(a) ?? 0))
 				: this.candList.filter(([, v]) => v >= 2).map(([k]) => k);
-			this.knownSet = new Set(this.knownList);
-			this.knownVer++;
+			const next = new Set(this.knownList);
+			// 이름이 그대로면 나눠 둔 말풍선도 그대로 씀
+			if (renamed || next.size !== this.knownSet.size || [...next].some((k) => !this.knownSet.has(k))) this.knownVer++;
+			this.knownSet = next;
 			this.knownDirty = false;
+		}
+		if (changed) this.saveStats();
+	}
+
+	/** 고친 시각을 모르는 노트는 안 남김 (바뀌었는지 알 수 없어서) */
+	private saveStats() {
+		try {
+			this.store?.save({ v: STAT_VERSION, files: [...this.stats].filter(([, c]) => c.mtime > 0).map(([p, c]) => [p, c.mtime, c.size, c.kakao ? c.counts : null]) });
+		} catch (e) {
+			console.error("[키메라] 이름 수를 남기지 못함", e); // 다음에 켤 때 다시 셈
 		}
 	}
 
-	private unitsOf(f: TFile, c: Cached): Unit[] {
+	/** 노트 본문. 읽어 둔 것이 그대로면 그것 */
+	private async textOf(f: TFile): Promise<Cached> {
+		const mtime = f.stat?.mtime ?? 0;
+		const had = this.files.get(f.path);
+		if (had && had.mtime === mtime) return had;
+		const text = await this.app.vault.cachedRead(f);
+		const c: Cached = { mtime, text, norm: norm(visible(text)) };
+		this.files.set(f.path, c);
+		return c;
+	}
+
+	private unitsOf(f: TFile, c: Cached, kakao: boolean): Unit[] {
 		if (c.units && c.unitsKnown === this.knownVer) return c.units;
-		c.units = buildUnits(f, c.text, c.kakao, this.knownSet, this.names());
+		c.units = buildUnits(f, c.text, kakao, this.knownSet, this.names());
 		c.unitsKnown = this.knownVer;
 		return c.units;
 	}
@@ -167,12 +243,15 @@ export class ChatIndex {
 		// 찾을 말 없이 기간만 고르면 그 기간 메시지를 전부 (날짜 검색, 3.1.0)
 		if (!toks.length && !q.from && !q.to) return [];
 		const out: Hit[] = [];
+		const rest = pacer();
 		for (const f of this.app.vault.getMarkdownFiles()) {
 			if (!q.inScope(f) || f.basename === ROOM_NOTE) continue; // 채팅방 노트는 안 찾음
-			const c = this.files.get(f.path);
-			if (!c || (!c.kakao && !q.others)) continue;
+			const st = this.stats.get(f.path);
+			if (!st || (!st.kakao && !q.others)) continue;
+			await rest();
+			const c = await this.textOf(f);
 			if (!toks.every((t) => c.norm.includes(t))) continue;
-			for (const u of this.unitsOf(f, c)) {
+			for (const u of this.unitsOf(f, c, st.kakao)) {
 				const speaker = this.who(u);
 				if (q.speaker !== "" && speaker !== q.speaker) continue;
 				if (q.from && u.date < q.from) continue;
@@ -193,13 +272,14 @@ export class ChatIndex {
 	async dayStarts(date: string, inScope: (file: TFile) => boolean): Promise<{ date: string; hits: Hit[] }> {
 		await this.load();
 		const firsts = new Map<string, Hit>(); // "날짜\n경로" → 그날 그 노트의 첫 메시지
+		const rest = pacer();
 		let after = "";
 		let before = "";
 		for (const f of this.app.vault.getMarkdownFiles()) {
 			if (!inScope(f) || f.basename === ROOM_NOTE) continue;
-			const c = this.files.get(f.path);
-			if (!c || !c.kakao) continue;
-			for (const u of this.unitsOf(f, c)) {
+			if (!this.stats.get(f.path)?.kakao) continue;
+			await rest();
+			for (const u of this.unitsOf(f, await this.textOf(f), true)) {
 				if (u.date > date && (!after || u.date < after)) after = u.date;
 				if (u.date < date && u.date > before) before = u.date;
 				const k = `${u.date}\n${f.path}`;

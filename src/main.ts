@@ -1262,7 +1262,11 @@ export default class Chimaera extends Plugin {
 		} });
 
 		// ── 말풍선 보기·검색 (1.4.0)
-		this.chatIndex = new ChatIndex(this.app, () => new Set(this.settings.chatNames), () => this.settings.bubbleMyName);
+		// 이름 수는 기기마다 남겨 둠: 켤 때 모든 노트를 다시 읽지 않게 (동기화 안 됨)
+		this.chatIndex = new ChatIndex(this.app, () => new Set(this.settings.chatNames), () => this.settings.bubbleMyName, {
+			load: () => this.app.loadLocalStorage?.(Chimaera.INDEX_KEY),
+			save: (d) => this.app.saveLocalStorage?.(Chimaera.INDEX_KEY, d),
+		});
 		this.registerView(SEARCH_VIEW, (leaf) => new ChimaeraSearchView(leaf, this));
 		this.registerMarkdownPostProcessor(bubbleProcessor((path) => this.bubbleOptions(path)));
 		// 예시 말풍선 코드블록 (3.0.0). 말풍선 보기를 꺼도 예시는 보임
@@ -1685,6 +1689,7 @@ export default class Chimaera extends Plugin {
 
 	// ── 최근 검색어 (3.1.0): 기기마다 다른 게 자연스러워서 볼트 설정이 아니라 앱 저장소(loadLocalStorage)에 둠
 	private static readonly SEARCH_HISTORY_KEY = "chimaera-search-history";
+	private static readonly INDEX_KEY = "chimaera-index";
 
 	searchHistory(): string[] {
 		if (!this.settings.searchHistory) return [];

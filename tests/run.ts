@@ -1404,6 +1404,62 @@ async function plugin() {
 		check("글자인 이름만 남김", JSON.stringify(pl.settings.bubbleMyOtherNames) === '["보라돌이"]');
 	}
 
+	console.log("\n검색 색인: 바뀐 노트만 다시 읽기");
+	freshVault();
+	{
+		const pl = await plugin();
+		const day = (n: number, who: string) => `---\nchimaera-count: 2\n---\n${who}: 사과 ${n}\n보라: 감자 ${n}\n`;
+		wr("카톡/2024.01.05.md", day(5, "달"));
+		wr("카톡/2024.01.06.md", day(6, "달"));
+		wr("메모/글.md", "사과 메모\n");
+		const { ChatIndex } = await import("../src/search");
+		const app: any = pl.app;
+		const reads: string[] = [];
+		const read = app.vault.cachedRead.bind(app.vault);
+		app.vault.cachedRead = (f: any) => { reads.push(f.path); return read(f); };
+		const took = () => reads.splice(0).sort().join(",");
+		let kept: any = null;
+		const store = { load: () => kept, save: (d: any) => { kept = JSON.parse(JSON.stringify(d)); } };
+		const make = () => new ChatIndex(app, () => new Set<string>(), () => "", store);
+		const all = (text: string, others = false) => ({ text, speaker: "", others, from: "", to: "", inScope: () => true });
+		const ix = make();
+		await ix.load();
+		took();
+		check("화자 목록을 만들고 이름 수를 남김", JSON.stringify(ix.speakers) === '["달","보라"]' && kept?.files?.length >= 3 && !JSON.stringify(kept).includes("감자"), JSON.stringify(kept));
+		const again = make();
+		await again.load();
+		check("다시 켜면 노트를 하나도 안 읽고 같은 목록", took() === "" && JSON.stringify(again.candidates) === JSON.stringify(ix.candidates) && again.isKakao("카톡/2024.01.05.md") === true && again.isKakao("메모/글.md") === false);
+		const hits = await again.search(all("사과"));
+		check("검색할 때 카톡 노트 본문만 읽음", hits.length === 2 && hits.every((h: any) => h.speaker === "달") && took() === "카톡/2024.01.05.md,카톡/2024.01.06.md");
+		check("다시 검색하면 안 읽음", (await again.search(all("감자"))).length === 2 && took() === "");
+		check("다른 글까지 찾으면 그 글도 읽음", (await again.search(all("사과", true))).some((h: any) => h.path === "메모/글.md") && took().includes("메모/글.md"));
+		wr("카톡/2024.01.06.md", day(6, "새이름") + "새이름: 포도\n");
+		again.forget("카톡/2024.01.06.md");
+		const grape = await again.search(all("포도"));
+		check("고친 노트만 다시 읽고 화자도 바뀜", grape.length === 1 && grape[0].speaker === "새이름" && again.speakers.includes("새이름") && !again.speakers.includes("달") && [...new Set(took().split(","))].join() === "카톡/2024.01.06.md", JSON.stringify(again.speakers));
+		wr("카톡/2024.01.05.md", day(5, "꺼진사이") + "꺼진사이: 하나 더\n");
+		fs.rmSync(path.join(V, "메모/글.md"));
+		const third = make();
+		await third.load();
+		check("꺼진 사이 바뀐 노트만 다시 읽고 지운 노트는 뺌", took() === "카톡/2024.01.05.md" && third.speakers.includes("꺼진사이") && !JSON.stringify(kept).includes("메모/글.md"));
+		for (const bad of ["글자", { v: 0, files: [] }, { v: 1, files: [["카톡/2024.01.05.md", "x"], 3, null] }]) {
+			kept = bad;
+			const b = make();
+			await b.load();
+			check("남긴 값이 이상하면 다시 읽음", took().includes("카톡/2024.01.05.md") && JSON.stringify(b.speakers) === JSON.stringify(third.speakers));
+		}
+		store.save = () => { throw new Error("꽉 참"); };
+		kept = null;
+		const err = console.error;
+		console.error = () => {};
+		const full = make();
+		await full.load();
+		console.error = err;
+		check("남기지 못해도 목록은 만듦", full.speakers.length > 0);
+		await pl.chatIndex.load();
+		check("플러그인은 기기 저장소에 남기고 설정에는 안 남김", !!app.loadLocalStorage("chimaera-index") && !JSON.stringify(pl.data ?? {}).includes("꺼진사이"));
+	}
+
 	console.log(failed ? `\n실패 ${failed}개` : "\n전부 통과");
 	process.exit(failed ? 1 : 0);
 })();
